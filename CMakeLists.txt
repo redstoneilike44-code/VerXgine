@@ -35,6 +35,7 @@ qt_add_library(verxgine_ui STATIC
     src/ui/engineoutputwidget.h src/ui/engineoutputwidget.cpp
     src/ui/enginedebugwidget.h src/ui/enginedebugwidget.cpp
     src/ui/newgamedialog.h src/ui/newgamedialog.cpp
+    src/ui/enginemanagerdialog.h src/ui/enginemanagerdialog.cpp
     src/ui/mainwindow.h src/ui/mainwindow.cpp
 )
 qt_add_resources(verxgine_ui "assets"

@@ -216,6 +216,25 @@ private slots:
         QVERIFY(Position().after(Move::fromUci("e2e4")).isLegal(m));
     }
 
+    void savedOptionsAreSentAtStart()
+    {
+        EngineConfig cfg = fakeEngine("Configured", "echo 'bestmove 0000'");
+        cfg.options = {{"Style", "Wild"}, {"Clear Hash", ""}, {"Gone", "1"}};
+        UciEngine e(cfg);
+        QSignalSpy ready(&e, &UciEngine::ready);
+        QSignalSpy sent(&e, &UciEngine::lineSent);
+        e.start();
+        QVERIFY(ready.wait(5000));
+        QStringList lines;
+        for (const auto &args : sent)
+            lines << args.at(0).toString();
+        QVERIFY(lines.contains("setoption name Style value Wild"));
+        QVERIFY(lines.contains("setoption name Clear Hash"));  // button: pressed, no value
+        QVERIFY(!lines.join('\n').contains("Gone"));          // no longer declared: skipped
+        // Options come before "isready", so the engine has them before the first search.
+        QVERIFY(lines.indexOf("setoption name Style value Wild") < lines.indexOf("isready"));
+    }
+
     void humanVsVerXhess()
     {
         auto vx = installed("VerXhess");

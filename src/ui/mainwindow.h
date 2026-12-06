@@ -42,6 +42,7 @@ private:
     void showAbout();
     void showNewGameDialog();
     void savePgn();
+    void showEngineManager();
     std::optional<Evaluation> evaluationAt(int ply) const;
 
     void onMovesChanged();

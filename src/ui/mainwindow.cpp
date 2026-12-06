@@ -2,6 +2,7 @@
 #include "game/gamecontroller.h"
 #include "ui/boardwidget.h"
 #include "ui/enginedebugwidget.h"
+#include "ui/enginemanagerdialog.h"
 #include "ui/engineoutputwidget.h"
 #include "ui/evalbar.h"
 #include "ui/movelistwidget.h"
@@ -262,7 +263,8 @@ void MainWindow::createMenus()
     game->addAction("&Quit", QKeySequence::Quit, qApp, &QApplication::quit);
 
     QMenu *engines = menuBar()->addMenu("&Engines");
-    engines->addAction("&Manage engines...")->setEnabled(false);
+    engines->addAction("&Manage engines...", QKeySequence(Qt::CTRL | Qt::Key_E), this,
+                       &MainWindow::showEngineManager);
 
     QMenu *view = menuBar()->addMenu("&View");
     view->addAction("&Flip board", QKeySequence(Qt::CTRL | Qt::Key_F), this,
@@ -376,6 +378,19 @@ void MainWindow::onEngineInfo(int side, const SearchInfo &info)
     engineOutput_[side]->addInfo(info, game.position(), game.plyCount());
     if (controller_->isAtLatestPly() && info.hasScore && !info.pv.isEmpty())
         evalBar_->setEvaluation(Evaluation::fromInfo(info, Color(side)));
+}
+
+void MainWindow::showEngineManager()
+{
+    EngineManagerDialog dlg(engineStore_.engines(), this);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    engineStore_.engines() = dlg.engines();
+    QString error;
+    if (!engineStore_.save(&error))
+        showMessage("Could not save the engine list: " + error);
+    else
+        statusBar()->showMessage("Engines saved. Changes apply from the next game.", 6000);
 }
 
 void MainWindow::savePgn()

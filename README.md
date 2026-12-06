@@ -40,6 +40,14 @@ An engine loses the game if it plays an illegal move, crashes, runs out of time,
 or (with a fixed time per move) does not answer within the move time + 5 s.
 VerXhess is preloaded with Threads 4 and Hash 512.
 
+Engines → Manage engines (Ctrl+E) adds an engine by its executable (it is named
+after its UCI `id name`), removes or renames engines, and sets arguments and the
+working folder. The UCI options form is built from what the engine reports:
+spin → number field, check → checkbox, combo → list, string → text field (with a
+file picker for paths), button → "press when the engine starts". Options that
+differ from the engine's default show in bold cyan and are saved; the others are
+left to the engine. Changes apply from the next game.
+
 While a game runs you see:
 - an **eval bar** left of the board (White's view; the orange line marks equal,
   the white part grows when White is better). Browsing back shows the evaluation
@@ -72,7 +80,7 @@ moves carry a comment `{eval/depth time}` (eval from White's side), e.g.
 3. You vs You with click and drag moves ✔
 4. UCI engines, You vs Engine ✔
 5. Engine vs Engine, clocks, eval bar, engine output, debug panel ✔
-6. Engine manager with options
+6. Engine manager with options ✔
 7. Anarchy mode
 8. PGN save/load, FEN copy/paste, polish
 

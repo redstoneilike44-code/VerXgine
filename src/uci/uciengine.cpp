@@ -2,6 +2,9 @@
 
 #include <QRegularExpression>
 
+#include <algorithm>
+#include <climits>
+
 namespace {
 
 constexpr int HandshakeTimeoutMs = 15000;
@@ -28,8 +31,9 @@ bool UciOption::parse(const QString &line, UciOption &out)
         if (key == "name") o.name = value;
         else if (key == "type") type = value;
         else if (key == "default") o.defaultValue = value == "<empty>" ? QString() : value;
-        else if (key == "min") o.min = value.toInt();
-        else if (key == "max") o.max = value.toInt();
+        // Some engines declare limits beyond 32 bits; clamp instead of failing to 0.
+        else if (key == "min") o.min = int(std::clamp<qint64>(value.toLongLong(), INT_MIN, INT_MAX));
+        else if (key == "max") o.max = int(std::clamp<qint64>(value.toLongLong(), INT_MIN, INT_MAX));
         else if (key == "var") o.vars << value;
         words.clear();
     };

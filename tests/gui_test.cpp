@@ -4,6 +4,7 @@
 #include "game/gamecontroller.h"
 #include "ui/boardwidget.h"
 #include "ui/enginedebugwidget.h"
+#include "ui/enginemanagerdialog.h"
 #include "ui/evalbar.h"
 #include "ui/mainwindow.h"
 #include "ui/newgamedialog.h"
@@ -12,7 +13,13 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
+#include <QCheckBox>
 #include <QFile>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPushButton>
+#include <QSpinBox>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QRadioButton>
@@ -245,6 +252,135 @@ private slots:
         for (QRadioButton *b : dlg.findChildren<QRadioButton *>())
             if (b->text() == "No clock")
                 QVERIFY(!b->isEnabled());
+    }
+
+    // A fake engine that declares one option of every UCI type.
+    static QString writeOptionEngine(const QTemporaryDir &tmp)
+    {
+        const QString path = tmp.filePath("optioneer.sh");
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly))
+            return {};
+        f.write("#!/bin/bash\n"
+                "while read -r cmd rest; do case \"$cmd\" in\n"
+                "  uci) echo 'id name Optioneer 2'\n"
+                "       echo 'option name Hash type spin default 16 min 1 max 1024'\n"
+                "       echo 'option name Ponder type check default false'\n"
+                "       echo 'option name Style type combo default Normal var Solid var Normal var Risky'\n"
+                "       echo 'option name Greeting type string default hello'\n"
+                "       echo 'option name BookFile type string default <empty>'\n"
+                "       echo 'option name Clear Hash type button'\n"
+                "       echo uciok ;;\n"
+                "  isready) echo readyok ;;\n"
+                "  quit) exit 0 ;;\n"
+                "esac; done\n");
+        f.close();
+        f.setPermissions(f.permissions() | QFileDevice::ExeOwner);
+        return path;
+    }
+
+    void engineManager()
+    {
+        QTemporaryDir tmp;
+        const QString exe = writeOptionEngine(tmp);
+        EngineManagerDialog dlg({});
+        dlg.show();
+        dlg.addEngine(exe);
+        QTRY_VERIFY_WITH_TIMEOUT(!dlg.isProbing(), 5000);
+        // The new engine is named after its "id name".
+        auto *list = dlg.findChild<QListWidget *>();
+        QCOMPARE(list->item(0)->text(), QString("Optioneer 2"));
+
+        // One editor per option type, generated from the engine's list.
+        QSpinBox *hash = dlg.findChild<QSpinBox *>();
+        QVERIFY(hash);
+        QCOMPARE(hash->maximum(), 1024);
+        QCOMPARE(hash->value(), 16);
+        hash->setValue(256);
+        for (QCheckBox *c : dlg.findChildren<QCheckBox *>()) {
+            if (c->text() == "Press when the engine starts")
+                c->setChecked(true);
+            else if (c->text().isEmpty())
+                c->setChecked(true);  // Ponder
+        }
+        for (QComboBox *c : dlg.findChildren<QComboBox *>())
+            c->setCurrentText("Risky");
+        // "BookFile" gets a browse button; "Greeting" stays at its default.
+        bool bookBrowse = false;
+        for (QPushButton *b : dlg.findChildren<QPushButton *>())
+            bookBrowse |= b->text() == "…";
+        QVERIFY(bookBrowse);
+        // Changed options are marked in the form.
+        bool marked = false;
+        for (QLabel *l : dlg.findChildren<QLabel *>())
+            marked |= l->text() == "Hash" && l->styleSheet().contains("font-weight: 700");
+        QVERIFY(marked);
+        shot("enginemanager", &dlg);
+
+        dlg.accept();
+        const QList<EngineConfig> saved = dlg.engines();
+        QCOMPARE(saved.size(), 1);
+        const QMap<QString, QString> o = saved[0].options;
+        QCOMPARE(o.value("Hash"), QString("256"));
+        QCOMPARE(o.value("Ponder"), QString("true"));
+        QCOMPARE(o.value("Style"), QString("Risky"));
+        QVERIFY(o.contains("Clear Hash"));    // button: pressed at start
+        QVERIFY(!o.contains("Greeting"));     // defaults are not stored
+        QVERIFY(!o.contains("BookFile"));
+        QCOMPARE(o.size(), 4);
+    }
+
+    void engineManagerResetAndErrors()
+    {
+        QTemporaryDir tmp;
+        const QString exe = writeOptionEngine(tmp);
+        EngineManagerDialog dlg({{"Opt", exe, {}, {}, {{"Hash", "512"}}},
+                                 {"Broken", tmp.filePath("missing"), {}, {}, {{"Threads", "8"}}}});
+        dlg.show();
+        QTRY_VERIFY_WITH_TIMEOUT(!dlg.isProbing(), 5000);
+        QSpinBox *hash = dlg.findChild<QSpinBox *>();
+        QVERIFY(hash);
+        QCOMPARE(hash->value(), 512);  // the saved value, not the default
+        for (QPushButton *b : dlg.findChildren<QPushButton *>())
+            if (b->text() == "Reset to defaults")
+                b->click();
+        QCOMPARE(hash->value(), 16);
+
+        // An engine that cannot run keeps its saved options and shows why.
+        dlg.selectEngine(1);
+        bool shown = false;
+        for (QLabel *l : dlg.findChildren<QLabel *>())
+            shown |= l->text().startsWith("Not an executable file");
+        QVERIFY(shown);
+        dlg.accept();
+        QVERIFY(dlg.engines()[0].options.isEmpty());  // reset to defaults: nothing stored
+        QCOMPARE(dlg.engines()[1].options.value("Threads"), QString("8"));
+    }
+
+    void engineManagerRealEngines()
+    {
+        const QList<EngineConfig> engines = EngineStore::detectDefaults();
+        int sf = -1;
+        for (int i = 0; i < engines.size(); ++i)
+            if (engines[i].name == "Stockfish")
+                sf = i;
+        if (sf < 0)
+            QSKIP("Stockfish not installed");
+        EngineManagerDialog dlg(engines);
+        dlg.show();
+        dlg.selectEngine(sf);
+        QTRY_VERIFY_WITH_TIMEOUT(!dlg.isProbing(), 10000);
+        QStringList labels;
+        for (QLabel *l : dlg.findChildren<QLabel *>())
+            labels << l->text();
+        QVERIFY(labels.contains("Threads"));
+        QVERIFY(labels.contains("Hash"));
+        QVERIFY(labels.contains("Clear Hash"));
+        shot("enginemanager_stockfish", &dlg);
+        dlg.selectEngine(0);  // VerXhess: Threads 4 and Hash 512 show as changed
+        QTRY_VERIFY_WITH_TIMEOUT(!dlg.isProbing(), 10000);
+        shot("enginemanager_verxhess", &dlg);
+        dlg.reject();
     }
 
     void engineGameScreenshot()
