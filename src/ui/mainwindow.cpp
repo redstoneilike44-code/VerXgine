@@ -816,7 +816,7 @@ void MainWindow::showSoundFolder()
             const bool own = sound_->isCustom(s);
             rows += QStringLiteral("<tr><td style='padding-right:16px'><b>%1</b></td><td style='color:%2'>%3</td></tr>")
                         .arg(sound::name(s), own ? theme::Cyan.name() : theme::TextDim.name(),
-                             own ? QFileInfo(sound_->fileFor(s)).fileName().toHtmlEscaped() : "built-in");
+                             sound_->origin(s).toHtmlEscaped());
         }
         text->setText(QStringLiteral(
                           "<p>Put sound files in<br><b style='color:%1'>%2</b></p>"

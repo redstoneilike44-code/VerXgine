@@ -79,11 +79,13 @@ VerXhess's `ShowTree` option (other engines don't have it and send no tree).
 
 ## Sounds
 
-Short, quiet wooden knocks for a move, capture, check, castling, promotion, the
-game end and low time (a soft tick-tock when your clock goes under 10 s). They
-are made by code at startup (`src/audio/soundsynth.cpp`): no sound files are
-downloaded or shipped, so there is no third-party license to follow.
-Stepping forward through a game (→) plays each move's sound too.
+- **Move and capture:** PyChess's recordings (GPL-3.0-or-later, the same ones
+  KDE Knights uses). Origin, checksums and license are in
+  [`resources/sounds/LICENSE.md`](resources/sounds/LICENSE.md).
+- **Check, castling, promotion, game end and low time** (a soft tick-tock when
+  your clock goes under 10 s): made by code at startup
+  (`src/audio/soundsynth.cpp`), as a fallback until there are good free recordings.
+- Stepping forward through a game (→) plays each move's sound too.
 
 View → Sound: **Sounds** on/off (Ctrl+M), **Volume** slider (letting go plays a
 sample), and **Own sounds**: put files named `move`, `capture`, `check`,
@@ -91,6 +93,7 @@ sample), and **Own sounds**: put files named `move`, `capture`, `check`,
 `.opus`) in `~/.config/verxgine/sounds/` to replace the built-in ones. "Copy
 built-in sounds there" writes the built-in ones into a `built-in/` subfolder as
 a starting point; `./build/verxgine --export-sounds DIR` does the same.
+No sounds from chess.com or other non-free sources are used.
 
 ## Anarchy mode
 

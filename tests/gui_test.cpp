@@ -19,7 +19,9 @@
 #include <QComboBox>
 #include <QCheckBox>
 #include <QDialogButtonBox>
+#include <QCryptographicHash>
 #include <QDir>
+#include <QSoundEffect>
 #include <QMenu>
 #include <QSlider>
 #include <QDockWidget>
@@ -909,6 +911,38 @@ private slots:
                 shot("sound_menu", m);
                 m->close();
             }
+    }
+
+    void bundledPyChessSounds()
+    {
+        using sound::Sound;
+        SoundPlayer sp(true);
+        // Move and capture are PyChess's recordings; the rest are made by code.
+        QVERIFY(sp.isBundled(Sound::Move) && sp.isBundled(Sound::Capture));
+        QCOMPARE(sp.fileFor(Sound::Move), QString(":/resources/sounds/move.wav"));
+        QCOMPARE(sp.origin(Sound::Capture), QString("PyChess (GPL-3.0-or-later)"));
+        for (Sound s : {Sound::Check, Sound::Castle, Sound::Promote, Sound::GameEnd, Sound::LowTime}) {
+            QVERIFY(!sp.isBundled(s));
+            QCOMPARE(sp.origin(s), QString("made by code"));
+        }
+        // Exactly the files named in resources/sounds/LICENSE.md.
+        auto sha = [](const QString &path) {
+            QFile f(path);
+            return f.open(QIODevice::ReadOnly) ? QCryptographicHash::hash(f.readAll(), QCryptographicHash::Sha256).toHex()
+                                               : QByteArray();
+        };
+        QCOMPARE(sha(":/resources/sounds/move.wav"), QByteArray("6cced7464f9f1d6882df733971957c8f0a3d9b0fba01ee74b4ba9bc3e8d35272"));
+        QCOMPARE(sha(":/resources/sounds/capture.wav"), QByteArray("350c3b66eb03f5d8039e3944a7a945a5ac9c8a37d58df71cfb6c7cbddc8fcaa4"));
+        // The export copies them as they are.
+        QTemporaryDir tmp;
+        QVERIFY(SoundPlayer::exportBuiltIn(tmp.path()));
+        QCOMPARE(sha(tmp.filePath("move.wav")), sha(":/resources/sounds/move.wav"));
+        QVERIFY(QFileInfo(tmp.filePath("move.wav")).isWritable());
+        // Qt can load them from the resources (qrc: URL), as the real player does.
+        QSoundEffect e;
+        e.setSource(QUrl("qrc:/resources/sounds/capture.wav"));
+        QTRY_VERIFY_WITH_TIMEOUT(e.status() != QSoundEffect::Loading && e.status() != QSoundEffect::Null, 3000);
+        QCOMPARE(e.status(), QSoundEffect::Ready);
     }
 
     void ownSoundFiles()

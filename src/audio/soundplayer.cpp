@@ -26,8 +26,25 @@ QString cacheDirectory()
            + QStringLiteral("/verxgine/sounds-v%1").arg(SynthVersion);
 }
 
+// Recordings shipped in the resources (see resources/sounds/LICENSE.md).
+QString bundled(Sound s)
+{
+    const QString path = QStringLiteral(":/resources/sounds/%1.wav").arg(sound::name(s));
+    return QFileInfo::exists(path) ? path : QString();
+}
+
 bool writeWav(const QString &path, Sound s, QString *error)
 {
+    if (const QString b = bundled(s); !b.isEmpty()) {
+        QFile::remove(path);
+        if (QFile::copy(b, path)) {
+            QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::ReadOther);
+            return true;
+        }
+        if (error)
+            *error = "cannot write " + path;
+        return false;
+    }
     QSaveFile f(path);
     if (!f.open(QIODevice::WriteOnly) || f.write(sound::wavFile(sound::synthesize(s))) < 0 || !f.commit()) {
         if (error)
@@ -70,6 +87,13 @@ bool SoundPlayer::isCustom(Sound s) const
     return fileFor(s).startsWith(userDirectory() + '/');
 }
 
+QString SoundPlayer::origin(Sound s) const
+{
+    if (isCustom(s))
+        return "own: " + QFileInfo(fileFor(s)).fileName();
+    return isBundled(s) ? QStringLiteral("PyChess (GPL-3.0-or-later)") : QStringLiteral("made by code");
+}
+
 void SoundPlayer::reload()
 {
     qDeleteAll(effects_);
@@ -89,6 +113,8 @@ void SoundPlayer::reload()
                 break;
             }
         }
+        if (file.isEmpty())
+            file = bundled(s);
         if (file.isEmpty()) {
             file = cache + '/' + sound::name(s) + ".wav";
             if (!QFileInfo::exists(file))
@@ -97,16 +123,18 @@ void SoundPlayer::reload()
         files_.insert(int(s), file);
         if (silent_)
             continue;
+        // Resource paths (":/sounds/...") need the qrc: scheme as a URL.
+        const QUrl url = file.startsWith(":/") ? QUrl("qrc" + file) : QUrl::fromLocalFile(file);
         if (file.endsWith(".wav", Qt::CaseInsensitive)) {
             auto *e = new QSoundEffect(this);
-            e->setSource(QUrl::fromLocalFile(file));
+            e->setSource(url);
             effects_.insert(int(s), e);
         } else {
             if (!output_)
                 output_ = new QAudioOutput(this);
             auto *p = new QMediaPlayer(this);
             p->setAudioOutput(output_);
-            p->setSource(QUrl::fromLocalFile(file));
+            p->setSource(url);
             players_.insert(int(s), p);
         }
     }

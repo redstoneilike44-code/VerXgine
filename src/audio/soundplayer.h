@@ -1,6 +1,7 @@
-// Plays the game sounds. Each sound is the user's own file if there is one in
-// userDirectory() ("move.wav", "capture.ogg", ...), otherwise the built-in one
-// from soundsynth, written once to the cache folder.
+// Plays the game sounds. For each sound, the first that exists:
+//   1. the user's own file in userDirectory() ("move.wav", "capture.ogg", ...),
+//   2. a bundled recording (resources/sounds: PyChess's move and capture, GPL-3+),
+//   3. the code-made fallback from soundsynth, written once to the cache folder.
 #pragma once
 
 #include "audio/soundsynth.h"
@@ -32,13 +33,17 @@ public:
 
     // ~/.config/verxgine/sounds: own files here replace the built-in sounds.
     static QString userDirectory();
-    // Writes the built-in sounds as .wav files into `dir`, e.g. as a start for own ones.
+    // Writes the built-in sounds (bundled and code-made) as .wav files into `dir`,
+    // e.g. as a start for own ones.
     static bool exportBuiltIn(const QString &dir, QString *error = nullptr);
     // Looks for own files again (after the user changed the folder).
     void reload();
-    // The file used for a sound: an own file, or the generated one.
+    // The file used for a sound: an own file, a bundled one (":/resources/sounds/..."), or the generated one.
     QString fileFor(sound::Sound s) const { return files_.value(int(s)); }
     bool isCustom(sound::Sound s) const;
+    bool isBundled(sound::Sound s) const { return fileFor(s).startsWith(":/"); }
+    // Where a sound comes from, for the Own sounds dialog: "own: move.ogg", "PyChess", "made by code".
+    QString origin(sound::Sound s) const;
 
     // For tests: what was played last, and how often anything was played.
     std::optional<sound::Sound> lastPlayed() const { return lastPlayed_; }
