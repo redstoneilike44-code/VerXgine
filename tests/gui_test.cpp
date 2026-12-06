@@ -10,6 +10,8 @@
 #include "ui/mainwindow.h"
 #include "ui/newgamedialog.h"
 #include "audio/soundplayer.h"
+#include "ui/boardtheme.h"
+#include "ui/pieceset.h"
 #include "ui/searchtreewidget.h"
 #include "chess/san.h"
 #include "ui/theme.h"
@@ -24,6 +26,10 @@
 #include <QSoundEffect>
 #include <QMenu>
 #include <QSlider>
+#include <QMimeData>
+#include <QSettings>
+#include <QSvgRenderer>
+#include <QPainter>
 #include <QDockWidget>
 #include <QFile>
 #include <QInputDialog>
@@ -905,10 +911,10 @@ private slots:
         w.resize(1280, 860);
         w.show();
         for (QMenu *m : w.findChildren<QMenu *>())
-            if (m->title() == "S&ound") {
+            if (m->title() == "S&ound" || m->title() == "&Pieces" || m->title() == "&Board") {
                 m->popup(QPoint(0, 0));
                 QTest::qWait(100);
-                shot("sound_menu", m);
+                shot(m->title().remove('&').toLower() + "_menu", m);
                 m->close();
             }
     }
@@ -985,6 +991,158 @@ private slots:
         QFile::remove(own);
         sp.reload();
         QVERIFY(!sp.isCustom(Sound::Capture));
+    }
+
+    void pieceSetsRender()
+    {
+        // Every built-in set: all 12 pieces load and draw a solid, visible figure.
+        const QList<PieceSet> sets = PieceSet::builtIn();
+        QCOMPARE(sets.size(), 6);
+        // A sheet with one row per set, on alternating light and dark squares.
+        QImage sheet(12 * 64, 6 * 64, QImage::Format_ARGB32);
+        QPainter sp(&sheet);
+        for (int y = 0; y < 6; ++y)
+            for (int x = 0; x < 12; ++x)
+                sp.fillRect(x * 64, y * 64, 64, 64, QColor((x + y) % 2 ? "#8e8e8e" : "#dcdcdc"));
+        for (int si = 0; si < sets.size(); ++si) {
+            const PieceSet &set = sets[si];
+            int col = 0;
+            for (Color c : {White, Black})
+                for (PieceType t : {King, Queen, Rook, Bishop, Knight, Pawn}) {
+                    const Piece p = makePiece(c, t);
+                    QVERIFY2(QFile::exists(set.file(p)), qPrintable(set.file(p)));
+                    QSvgRenderer r(set.file(p));
+                    QVERIFY2(r.isValid(), qPrintable(set.file(p)));
+                    QImage img(96, 96, QImage::Format_ARGB32);
+                    img.fill(Qt::transparent);
+                    {
+                        QPainter ip(&img);
+                        r.setAspectRatioMode(Qt::KeepAspectRatio);
+                        r.render(&ip);
+                    }
+                    int opaque = 0;
+                    for (int y = 0; y < 96; ++y)
+                        for (int x = 0; x < 96; ++x)
+                            opaque += qAlpha(img.pixel(x, y)) > 128;
+                    // A piece covers a good part of its square (pawns least, about 10%).
+                    QVERIFY2(opaque > 96 * 96 / 20, qPrintable(QStringLiteral("%1: %2 opaque pixels").arg(set.file(p)).arg(opaque)));
+                    sp.drawImage(QRect(col * 64 + 4, si * 64 + 4, 56, 56), img);
+                    ++col;
+                }
+        }
+        sp.end();
+        if (const QString dir = qEnvironmentVariable("VERXGINE_SHOT_DIR"); !dir.isEmpty())
+            sheet.save(dir + "/piece_sheet.png");
+
+        // Each set and each board theme on a real board, for looking at.
+        BoardWidget b;
+        b.resize(320, 320);
+        Position pos;
+        pos.setFen("r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/3P1N2/PPP2PPP/RNBQK2R w KQkq - 1 5");
+        b.setPosition(pos);
+        for (const PieceSet &set : sets) {
+            b.setPieceSet(set);
+            QCOMPARE(b.pieceSet().id, set.id);
+            shot("set_" + set.id, &b);
+        }
+        b.setPieceSet(PieceSet::byId("cburnett"));
+        for (const BoardTheme &t : BoardTheme::all()) {
+            b.setBoardTheme(t);
+            shot("theme_" + t.id, &b);
+        }
+    }
+
+    void boardThemesAreBrightAndClear()
+    {
+        // For eyes that mix up dark colors: light squares really light, a clear step
+        // to the dark ones, and no blue or violet hue in either.
+        for (const BoardTheme &t : BoardTheme::all()) {
+            auto luminance = [](const QColor &c) { return 0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF(); };
+            QVERIFY2(luminance(t.light) > 0.75, qPrintable(t.id));
+            QVERIFY2(luminance(t.dark) > 0.2, qPrintable(t.id + " dark squares too dark"));
+            QVERIFY2(luminance(t.light) - luminance(t.dark) > 0.25, qPrintable(t.id + " squares too alike"));
+            for (const QColor &c : {t.light, t.dark})
+                QVERIFY2(c.hsvSaturation() < 40 || c.hsvHue() < 180 || c.hsvHue() > 320,
+                         qPrintable(t.id + ": blue or violet " + c.name()));
+        }
+    }
+
+    void ownPieceSets()
+    {
+        QVERIFY(PieceSet::userDirectory().startsWith(qEnvironmentVariable("XDG_CONFIG_HOME")));
+        QTemporaryDir src;
+        // PNG pieces with long names in mixed case, plus files that are not pieces.
+        const char *types[] = {"King", "Queen", "Rook", "Bishop", "Knight", "Pawn"};
+        for (const char *color : {"White", "Black"})
+            for (const char *type : types) {
+                QImage img(60, 80, QImage::Format_ARGB32);  // not square: must keep its proportions
+                img.fill(QColor(color == QString("White") ? "#fafafa" : "#101010"));
+                QVERIFY(img.save(src.filePath(QStringLiteral("%1_%2.png").arg(color, type))));
+            }
+        QFile readme(src.filePath("readme.txt"));
+        QVERIFY(readme.open(QIODevice::WriteOnly));
+        readme.close();
+
+        // One piece missing: refused, and the message says which.
+        QFile::rename(src.filePath("Black_Knight.png"), src.filePath("knight-spare.png"));
+        QStringList missing;
+        QVERIFY(!PieceSet::fromFolder(src.path(), &missing));
+        QCOMPARE(missing, QStringList{"bn (blackknight)"});
+        QFile::rename(src.filePath("knight-spare.png"), src.filePath("black-knight.png"));
+
+        QTemporaryDir tmp;
+        MainWindow w(tmp.filePath("engines.json"));
+        // Dropping the folder on the window adds it and switches to it.
+        auto *mime = new QMimeData;
+        mime->setUrls({QUrl::fromLocalFile(src.path())});
+        QDragEnterEvent enter(QPointF(10, 10), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&w, &enter);
+        QVERIFY(enter.isAccepted());
+        QDropEvent drop(QPointF(10, 10), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&w, &drop);
+        const QString id = w.board()->pieceSet().id;
+        QVERIFY2(id.startsWith("own:"), qPrintable(id));
+        QVERIFY(w.board()->pieceSet().own);
+        QVERIFY(w.board()->pieceSet().file(makePiece(Black, Knight)).startsWith(PieceSet::userDirectory()));
+        QCOMPARE(QDir(PieceSet::userDirectory() + '/' + id.mid(4)).entryList(QDir::Files).size(), 12);  // only the pieces
+        delete mime;
+
+        // Remembered, and listed in View -> Pieces under "Own sets".
+        QCOMPARE(QSettings().value("look/pieces").toString(), id);
+        MainWindow again(tmp.filePath("engines.json"));
+        QCOMPARE(again.board()->pieceSet().id, id);
+        QMenu *pieces = nullptr;
+        for (QMenu *m : again.findChildren<QMenu *>())
+            if (m->title() == "&Pieces")
+                pieces = m;
+        QVERIFY(pieces);
+        emit pieces->aboutToShow();
+        QStringList names;
+        for (QAction *a : pieces->actions())
+            if (a->isCheckable())
+                names << a->text() + (a->isChecked() ? "*" : "");
+        QCOMPARE(names.size(), 7);
+        QVERIFY2(names.last() == QDir(src.path()).dirName() + "*", qPrintable(names.join(", ")));
+
+        // The same folder again gets its own name; board themes are remembered too.
+        QVERIFY(again.addPieceSet(src.path()));
+        QVERIFY(again.board()->pieceSet().id.endsWith("-2"));
+        again.chooseBoardTheme("green");
+        QCOMPARE(MainWindow(tmp.filePath("engines.json")).board()->boardTheme().id, QString("green"));
+        again.chooseBoardTheme("grey");
+        again.choosePieceSet("cburnett");
+
+        // A non-square PNG piece is drawn centered, not stretched.
+        BoardWidget b;
+        b.resize(400, 400);
+        b.setPieceSet(*PieceSet::fromFolder(src.path()));
+        Position p;
+        p.setFen("4k3/8/8/8/8/8/8/4K3 w - - 0 1");
+        b.setPosition(p);
+        const QImage img = b.grab().toImage();
+        const int sq = 400 / 8;  // e1: file e, bottom rank
+        QCOMPARE(img.pixelColor(4 * sq + sq / 2, 7 * sq + sq / 2), QColor("#fafafa"));
+        QVERIFY(img.pixelColor(4 * sq + 3, 7 * sq + sq / 2) != QColor("#fafafa"));  // left edge: square shows
     }
 
     void newGameFromShownPosition()

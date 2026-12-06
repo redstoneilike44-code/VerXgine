@@ -77,6 +77,20 @@ VerXhess's `ShowTree` option (other engines don't have it and send no tree).
   Size = positions searched below it. Yellow = the main line.
 - Hover a circle for its line, score and node count.
 
+## Pieces and board
+
+- **View → Pieces:** six built-in sets (Cburnett, Chessnut, Fantasy, Spatial,
+  Celtic, Shapes), each shown with its white knight.
+- **Your own sets:** View → Pieces → **Add piece set from folder**, or drop the
+  folder on the window. The folder needs 12 SVG or PNG files named like `wK.svg`
+  / `bN.png` or `white_king.svg` / `Black-Knight.png`. They are copied to
+  `~/.config/verxgine/pieces/` and listed under "Own sets".
+- **View → Board:** Grey, High contrast, Wood, Green, Coral. All are bright, with
+  no dark blue or violet.
+- Your choices are remembered.
+- Licenses of the built-in sets, and why other sets were left out:
+  [`resources/pieces/README.md`](resources/pieces/README.md).
+
 ## Sounds
 
 - **All sounds are PyChess's recordings** (GPL-3.0-or-later; KDE Knights uses
@@ -163,7 +177,7 @@ Game → Open saved games lists them; Game → Save games automatically turns it
 6. Engine manager with options ✔
 7. Anarchy mode ✔
 8. PGN save/load, FEN copy/paste, polish ✔
-9. Extras: search tree panel ✔, sounds ✔, piece sets and board themes, animation,
+9. Extras: search tree panel ✔, sounds ✔, piece sets and board themes ✔, animation,
    arrows, analysis mode, matches, opening names, take back
 
 ## Layout
@@ -174,10 +188,14 @@ Game → Open saved games lists them; Game → Save games automatically turns it
 | `src/uci/` | UCI engine process, engine list (JSON) |
 | `src/game/` | Game controller (turns, engines, clocks, browsing), time controls |
 | `src/ui/` | Board widget, move list, main window, theme, dialogs |
-| `resources/pieces/` | Piece SVGs (cburnett set, see its `LICENSE`) |
+| `resources/pieces/` | Piece sets, one folder each with its license (see `README.md` there) |
+| `resources/sounds/` | PyChess sounds (see `LICENSE.md` there) |
+| `src/audio/` | Sound player and the code-made fallback sounds |
 | `tests/` | Rules tests (`verxgine_tests`), GUI tests (`verxgine_guitest`) |
 
 ## License
 
 GPL-3.0-or-later. Copyright © 2026 redstoneilike44-code. See `LICENSE`.
-Piece images by Colin M.L. Burnett, GPL-2.0-or-later; see `resources/pieces/LICENSE`.
+Piece sets by Colin M.L. Burnett (GPL-2.0-or-later), Alexis Luengas (Apache-2.0),
+Maurizio Monge (MIT) and flugsio (CC-BY-SA-4.0): see `resources/pieces/README.md`.
+Sounds from PyChess (GPL-3.0-or-later): see `resources/sounds/LICENSE.md`.

@@ -14,7 +14,9 @@
 #include "chess/pgn.h"
 
 #include <QApplication>
+#include <QActionGroup>
 #include <QCloseEvent>
+#include <QSvgRenderer>
 #include <QDesktopServices>
 #include <QSlider>
 #include <QWidgetAction>
@@ -203,6 +205,11 @@ MainWindow::MainWindow(const QString &engineStorePath, QWidget *parent)
     addDockWidget(Qt::RightDockWidgetArea, treeDock_);
     treeDock_->hide();
 
+    {
+        QSettings look;
+        board_->setPieceSet(PieceSet::byId(look.value("look/pieces", PieceSet::DefaultId).toString()));
+        board_->setBoardTheme(BoardTheme::byId(look.value("look/board", BoardTheme::DefaultId).toString()));
+    }
     createMenus();
     // Window size, dock and panel layout as the user left them.
     QSettings st;
@@ -407,6 +414,14 @@ void MainWindow::createMenus()
     debug->setText("Engine &debug");
     debug->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
     view->addAction(debug);
+    // Pieces and board: rebuilt each time they open, so newly added own sets show up.
+    QMenu *pieces = view->addMenu("&Pieces");
+    connect(pieces, &QMenu::aboutToShow, this, [this, pieces] { fillPiecesMenu(pieces); });
+    fillPiecesMenu(pieces);
+    QMenu *boardMenu = view->addMenu("&Board");
+    connect(boardMenu, &QMenu::aboutToShow, this, [this, boardMenu] { fillBoardMenu(boardMenu); });
+    fillBoardMenu(boardMenu);
+
     QMenu *soundMenu = view->addMenu("S&ound");
     QAction *soundOn = soundMenu->addAction("&Sounds");
     soundOn->setCheckable(true);
@@ -786,10 +801,12 @@ void MainWindow::closeEvent(QCloseEvent *e)
     e->accept();
 }
 
+// Dropping on the window: a .pgn file is loaded, a folder of pieces becomes a piece set.
 void MainWindow::dragEnterEvent(QDragEnterEvent *e)
 {
     for (const QUrl &u : e->mimeData()->urls())
-        if (u.isLocalFile() && u.toLocalFile().endsWith(".pgn", Qt::CaseInsensitive)) {
+        if (u.isLocalFile()
+            && (u.toLocalFile().endsWith(".pgn", Qt::CaseInsensitive) || QFileInfo(u.toLocalFile()).isDir())) {
             e->acceptProposedAction();
             return;
         }
@@ -797,11 +814,124 @@ void MainWindow::dragEnterEvent(QDragEnterEvent *e)
 
 void MainWindow::dropEvent(QDropEvent *e)
 {
-    for (const QUrl &u : e->mimeData()->urls())
-        if (u.isLocalFile() && u.toLocalFile().endsWith(".pgn", Qt::CaseInsensitive)) {
-            loadPgnFile(u.toLocalFile());
+    for (const QUrl &u : e->mimeData()->urls()) {
+        if (!u.isLocalFile())
+            continue;
+        const QString path = u.toLocalFile();
+        if (path.endsWith(".pgn", Qt::CaseInsensitive)) {
+            loadPgnFile(path);
             return;
         }
+        if (QFileInfo(path).isDir()) {
+            addPieceSet(path);
+            return;
+        }
+    }
+}
+
+void MainWindow::choosePieceSet(const QString &id)
+{
+    board_->setPieceSet(PieceSet::byId(id));
+    QSettings().setValue("look/pieces", board_->pieceSet().id);
+}
+
+void MainWindow::chooseBoardTheme(const QString &id)
+{
+    board_->setBoardTheme(BoardTheme::byId(id));
+    QSettings().setValue("look/board", board_->boardTheme().id);
+}
+
+bool MainWindow::addPieceSet(const QString &dir)
+{
+    QString error;
+    const auto set = PieceSet::import(dir, &error);
+    if (!set) {
+        showMessage("Could not add the piece set from " + QDir(dir).dirName() + ": " + error);
+        return false;
+    }
+    choosePieceSet(set->id);
+    statusBar()->showMessage("Added piece set \"" + set->name + "\" (in " + PieceSet::userDirectory() + ")", 8000);
+    return true;
+}
+
+// With an icon, the menu shows no check mark: the chosen entry is bold, its icon framed (theme.cpp).
+static void markChosen(QAction *a)
+{
+    QFont f = a->font();
+    f.setBold(a->isChecked());
+    a->setFont(f);
+}
+
+void MainWindow::fillPiecesMenu(QMenu *menu)
+{
+    menu->clear();
+    auto *group = new QActionGroup(menu);
+    auto addSets = [&](const QList<PieceSet> &sets) {
+        for (const PieceSet &set : sets) {
+            // The white knight as a preview, drawn the same way the board draws it.
+            QPixmap icon(40, 40);
+            icon.fill(Qt::transparent);
+            {
+                QPainter p(&icon);
+                const QString file = set.file(makePiece(White, Knight));
+                if (file.endsWith(".svg", Qt::CaseInsensitive)) {
+                    QSvgRenderer r(file);
+                    r.setAspectRatioMode(Qt::KeepAspectRatio);
+                    r.render(&p);
+                } else {
+                    p.drawImage(QRect(0, 0, 40, 40), QImage(file).scaled(40, 40, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                }
+            }
+            QAction *a = menu->addAction(QIcon(icon), set.name);
+            a->setToolTip(set.own ? set.file(makePiece(White, King)) : set.credit);
+            a->setCheckable(true);
+            a->setChecked(set.id == board_->pieceSet().id);
+            markChosen(a);
+            a->setActionGroup(group);
+            const QString id = set.id;
+            connect(a, &QAction::triggered, this, [this, id] { choosePieceSet(id); });
+        }
+    };
+    addSets(PieceSet::builtIn());
+    if (const QList<PieceSet> own = PieceSet::ownSets(); !own.isEmpty()) {
+        menu->addSection("Own sets");
+        addSets(own);
+    }
+    menu->addSeparator();
+    menu->addAction("&Add piece set from folder...", this, [this] {
+        const QString dir = QFileDialog::getExistingDirectory(this, "Folder with 12 piece images (SVG or PNG)",
+                                                              QDir::homePath());
+        if (!dir.isEmpty())
+            addPieceSet(dir);
+    });
+    menu->addAction("&Open own sets folder", this, [] {
+        QDir().mkpath(PieceSet::userDirectory());
+        QDesktopServices::openUrl(QUrl::fromLocalFile(PieceSet::userDirectory()));
+    });
+    menu->setToolTipsVisible(true);
+}
+
+void MainWindow::fillBoardMenu(QMenu *menu)
+{
+    menu->clear();
+    auto *group = new QActionGroup(menu);
+    for (const BoardTheme &t : BoardTheme::all()) {
+        // A 2x2 corner of the board as the icon.
+        QPixmap icon(32, 32);
+        QPainter p(&icon);
+        p.fillRect(0, 0, 16, 16, t.light);
+        p.fillRect(16, 16, 16, 16, t.light);
+        p.fillRect(16, 0, 16, 16, t.dark);
+        p.fillRect(0, 16, 16, 16, t.dark);
+        p.end();
+        QAction *a = menu->addAction(QIcon(icon), t.name);
+        a->setCheckable(true);
+        a->setChecked(t.id == board_->boardTheme().id);
+        markChosen(a);
+        a->setActionGroup(group);
+        const QString id = t.id;
+        connect(a, &QAction::triggered, this, [this, id] { chooseBoardTheme(id); });
+    }
 }
 
 void MainWindow::showSoundFolder()
@@ -914,7 +1044,10 @@ void MainWindow::showAbout()
         "<p>A desktop chess GUI for UCI engines.</p>"
         "<p>Copyright &copy; 2026 redstoneilike44-code<br>"
         "License: GPL-3.0-or-later</p>"
-        "<p style='color:#a8a8a8'>Pieces: Colin M.L. Burnett (GPL-2.0-or-later)</p>")
+        "<p style='color:#a8a8a8'>Pieces: Colin M.L. Burnett (GPL-2.0-or-later), Alexis Luengas (Apache-2.0),<br>"
+        "Maurizio Monge (MIT), flugsio (CC-BY-SA-4.0)<br>"
+        "Sounds: PyChess (GPL-3.0-or-later)<br>"
+        "Details: resources/pieces/README.md, resources/sounds/LICENSE.md</p>")
                                 .arg(QApplication::applicationVersion()));
     text->setAlignment(Qt::AlignCenter);
     v->addWidget(text);

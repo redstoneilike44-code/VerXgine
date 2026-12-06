@@ -3,8 +3,11 @@
 #pragma once
 
 #include "chess/position.h"
+#include "ui/boardtheme.h"
+#include "ui/pieceset.h"
 
 #include <QHash>
+#include <QImage>
 #include <QPixmap>
 #include <QWidget>
 
@@ -29,6 +32,11 @@ public:
     void setFreeMoves(bool free);
     // Blinks the two squares of a move in red, to make an illegal move impossible to miss.
     void flashMove(const chess::Move &m);
+
+    void setPieceSet(const PieceSet &set);
+    const PieceSet &pieceSet() const { return pieceSet_; }
+    void setBoardTheme(const BoardTheme &theme);
+    const BoardTheme &boardTheme() const { return boardTheme_; }
 
     bool isFlipped() const { return flipped_; }
     void setFlipped(bool flipped);
@@ -85,7 +93,10 @@ private:
     bool promoting_ = false;
     chess::Move promotionMove_;  // from/to of the pending promotion
 
-    QHash<int, QSvgRenderer *> renderers_;
+    PieceSet pieceSet_;
+    BoardTheme boardTheme_;
+    QHash<int, QSvgRenderer *> renderers_;  // SVG pieces
+    QHash<int, QImage> images_;             // PNG pieces
     // Rasterizing SVG on every paint is slow; cache one pixmap per piece at the current size.
     QHash<int, QPixmap> pixmapCache_;
     int cacheSize_ = 0;

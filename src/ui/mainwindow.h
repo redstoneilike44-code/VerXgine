@@ -46,6 +46,12 @@ public:
     QString autoSavePath() const { return autoSavePath_; }
     SearchTreeWidget *searchTreeWidget() const { return tree_; }
     SoundPlayer *soundPlayer() const { return sound_; }
+    BoardWidget *board() const { return board_; }
+    // View -> Pieces / Board: switch and remember.
+    void choosePieceSet(const QString &id);
+    void chooseBoardTheme(const QString &id);
+    // Copies a folder of piece images into the own sets and switches to it.
+    bool addPieceSet(const QString &dir);
     // Shows the next move and plays its sound, like the Next button and the Right key.
     void stepForward();
     QDockWidget *searchTreeDock() const { return treeDock_; }
@@ -68,6 +74,8 @@ private:
     void updateTitle();
     void showShortcuts();
     void showSoundFolder();
+    void fillPiecesMenu(class QMenu *menu);
+    void fillBoardMenu(class QMenu *menu);
     void playSoundsForNewMoves();
     void showEngineManager();
     std::optional<Evaluation> evaluationAt(int ply) const;

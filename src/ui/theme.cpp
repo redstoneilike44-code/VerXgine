@@ -44,6 +44,7 @@ void apply(QApplication &app)
         QMenu { background: #1c1c1c; color: #ececec; border: 1px solid #333; }
         QMenu::item:selected { background: #00e5ff; color: #000; }
         QMenu::item:disabled { color: #666; }
+        QMenu::icon:checked { background: #3a3a3a; border: 2px solid #00e5ff; border-radius: 3px; }
         QDockWidget { color: #a8a8a8; }
         QDockWidget::title { background: #1c1c1c; padding: 4px 8px; }
         QSplitter::handle { background: #121212; }

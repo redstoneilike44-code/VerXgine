@@ -11,14 +11,6 @@ using namespace chess;
 
 namespace {
 
-QString pieceResource(Piece p)
-{
-    static const char *names = "?PNBRQK";
-    return QStringLiteral(":/resources/pieces/%1%2.svg")
-        .arg(colorOf(p) == White ? 'w' : 'b')
-        .arg(QChar(names[typeOf(p)]));
-}
-
 QColor withAlpha(QColor c, int alpha)
 {
     c.setAlpha(alpha);
@@ -45,11 +37,8 @@ BoardWidget::BoardWidget(QWidget *parent) : QWidget(parent)
 {
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setMinimumSize(64, 64);
-    for (Color c : {White, Black})
-        for (PieceType t : {Pawn, Knight, Bishop, Rook, Queen, King}) {
-            Piece p = makePiece(c, t);
-            renderers_.insert(p, new QSvgRenderer(pieceResource(p), this));
-        }
+    setPieceSet(PieceSet::byId(PieceSet::DefaultId));
+    boardTheme_ = BoardTheme::byId(BoardTheme::DefaultId);
     flashTimer_ = new QTimer(this);
     flashTimer_->setInterval(170);
     connect(flashTimer_, &QTimer::timeout, this, [this] {
@@ -133,6 +122,32 @@ Square BoardWidget::squareAt(const QPoint &p) const
     return flipped_ ? makeSquare(7 - col, row) : makeSquare(col, 7 - row);
 }
 
+void BoardWidget::setPieceSet(const PieceSet &set)
+{
+    qDeleteAll(renderers_);
+    renderers_.clear();
+    images_.clear();
+    pieceSet_ = set;
+    for (Color c : {White, Black})
+        for (PieceType t : {Pawn, Knight, Bishop, Rook, Queen, King}) {
+            const Piece p = makePiece(c, t);
+            const QString file = set.file(p);
+            if (file.endsWith(".svg", Qt::CaseInsensitive))
+                renderers_.insert(p, new QSvgRenderer(file, this));
+            else
+                images_.insert(p, QImage(file));
+        }
+    pixmapCache_.clear();
+    cacheSize_ = 0;
+    update();
+}
+
+void BoardWidget::setBoardTheme(const BoardTheme &theme)
+{
+    boardTheme_ = theme;
+    update();
+}
+
 const QPixmap &BoardWidget::piecePixmap(Piece p, int size)
 {
     qreal dpr = devicePixelRatioF();
@@ -147,7 +162,20 @@ const QPixmap &BoardWidget::piecePixmap(Piece p, int size)
         pm.fill(Qt::transparent);
         QPainter painter(&pm);
         painter.setRenderHint(QPainter::Antialiasing);
-        renderers_.value(p)->render(&painter);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        // Keep the piece's own proportions, centered: own sets are not always square.
+        auto fit = [px](QSizeF s) {
+            if (s.isEmpty())
+                return QRectF(0, 0, px, px);
+            s.scale(px, px, Qt::KeepAspectRatio);
+            return QRectF((px - s.width()) / 2, (px - s.height()) / 2, s.width(), s.height());
+        };
+        if (QSvgRenderer *r = renderers_.value(p)) {
+            r->setAspectRatioMode(Qt::KeepAspectRatio);
+            r->render(&painter, fit(r->viewBoxF().size()));
+        } else if (const QImage img = images_.value(p); !img.isNull()) {
+            painter.drawImage(fit(img.size()), img);
+        }
         pm.setDevicePixelRatio(dpr);
         it = pixmapCache_.insert(p, pm);
     }
@@ -311,7 +339,7 @@ void BoardWidget::paintEvent(QPaintEvent *)
     for (Square s = 0; s < 64; ++s) {
         QRect r = squareRect(s);
         bool light = (fileOf(s) + rankOf(s)) % 2 == 1;
-        painter.fillRect(r, light ? theme::LightSquare : theme::DarkSquare);
+        painter.fillRect(r, light ? boardTheme_.light : boardTheme_.dark);
 
         if (!lastMove_.isNull() && (s == lastMove_.from || s == lastMove_.to))
             painter.fillRect(r, theme::LastMove);
@@ -341,7 +369,7 @@ void BoardWidget::paintEvent(QPaintEvent *)
         }
 
         // Coordinates sit inside the edge squares in the opposite square color, so they never clash.
-        painter.setPen(light ? theme::DarkSquare.darker(130) : theme::LightSquare);
+        painter.setPen(light ? boardTheme_.dark.darker(130) : boardTheme_.light);
         int pad = qMax(2, sq / 20);
         if (rankOf(s) == (flipped_ ? 7 : 0))
             painter.drawText(r.adjusted(pad, pad, -pad, -pad), Qt::AlignRight | Qt::AlignBottom,
@@ -397,7 +425,7 @@ void BoardWidget::paintPromotionPicker(QPainter &painter, int sq)
     const Color side = colorOf(pos_.at(promotionMove_.from));
     for (int i = 0; i < 4; ++i) {
         QRect r = promotionRect(i);
-        painter.fillRect(r, theme::LightSquare);
+        painter.fillRect(r, boardTheme_.light);
         drawFrame(painter, r, theme::Orange, qMax(2, sq / 20));
         painter.drawPixmap(r.topLeft(), piecePixmap(makePiece(side, PromotionOrder[i]), sq));
     }
