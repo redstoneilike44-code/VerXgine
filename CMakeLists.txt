@@ -24,10 +24,14 @@ target_compile_options(verxgine_chess PRIVATE -Wall -Wextra)
 
 # Everything except main(), so the GUI test can drive the real widgets.
 qt_add_library(verxgine_ui STATIC
+    src/uci/engineconfig.h src/uci/engineconfig.cpp
+    src/uci/uciengine.h src/uci/uciengine.cpp
+    src/game/timecontrol.h src/game/timecontrol.cpp
     src/game/gamecontroller.h src/game/gamecontroller.cpp
     src/ui/theme.h src/ui/theme.cpp
     src/ui/boardwidget.h src/ui/boardwidget.cpp
     src/ui/movelistwidget.h src/ui/movelistwidget.cpp
+    src/ui/newgamedialog.h src/ui/newgamedialog.cpp
     src/ui/mainwindow.h src/ui/mainwindow.cpp
 )
 qt_add_resources(verxgine_ui "assets"
@@ -38,6 +42,7 @@ qt_add_resources(verxgine_ui "assets"
         resources/pieces/wB.svg resources/pieces/wN.svg resources/pieces/wP.svg
         resources/pieces/bK.svg resources/pieces/bQ.svg resources/pieces/bR.svg
         resources/pieces/bB.svg resources/pieces/bN.svg resources/pieces/bP.svg
+        resources/ui/arrow-down.svg resources/ui/arrow-up.svg
 )
 target_link_libraries(verxgine_ui PUBLIC verxgine_chess Qt6::Widgets Qt6::Svg)
 target_compile_options(verxgine_ui PRIVATE -Wall -Wextra)
@@ -58,3 +63,8 @@ add_test(NAME rules COMMAND verxgine_tests)
 qt_add_executable(verxgine_guitest tests/gui_test.cpp)
 target_link_libraries(verxgine_guitest PRIVATE verxgine_ui Qt6::Test)
 add_test(NAME gui COMMAND verxgine_guitest -platform offscreen)
+
+# Engine tests: UCI parsing, clocks, engine store, games against real and fake engines.
+qt_add_executable(verxgine_enginetest tests/engine_test.cpp)
+target_link_libraries(verxgine_enginetest PRIVATE verxgine_ui Qt6::Test)
+add_test(NAME engines COMMAND verxgine_enginetest -platform offscreen)

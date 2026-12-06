@@ -23,8 +23,22 @@ cmake -B build && cmake --build build -j16
 ./build/verxgine_tests                 # perft, SAN, FEN, game-end rules, PGN
 ./build/verxgine_tests divide 3 "<fen>" # per-move perft counts, for debugging
 ./build/verxgine_guitest -platform offscreen  # clicks and drags on the real board
-cd build && ctest                        # both
+./build/verxgine_enginetest -platform offscreen  # UCI, clocks, real and misbehaving engines
+cd build && ctest                        # all of them
 ```
+
+## Engines
+
+Engines are stored in `~/.config/verxgine/engines.json`. On the first run VerXgine
+fills it with the engines it finds: VerXhess and Blunderbuss in
+`~/Claude's home/VerXhess-repo/`, and Stockfish below `~/stockfish/` and on `PATH`.
+Game → New game picks the mode, your color, the engine and the time control
+(fixed time per move, or a clock with increment). The last choices are remembered
+in `~/.config/verxgine/VerXgine.conf`.
+
+An engine loses the game if it plays an illegal move, crashes, runs out of time,
+or (with a fixed time per move) does not answer within the move time + 5 s.
+Raw UCI traffic is shown in the Engine debug panel (Ctrl+D).
 
 ## Controls
 
@@ -39,7 +53,7 @@ cd build && ctest                        # both
 1. Window, logo, dark theme, board with start position ✔
 2. Rules module + perft tests ✔
 3. You vs You with click and drag moves ✔
-4. UCI engines, You vs Engine
+4. UCI engines, You vs Engine ✔
 5. Engine vs Engine, clocks, eval bar, engine output, debug panel
 6. Engine manager with options
 7. Anarchy mode
@@ -50,7 +64,8 @@ cd build && ctest                        # both
 | Path | Contents |
 |------|----------|
 | `src/chess/` | Rules module (board, FEN, move generation, SAN, PGN). No Qt. |
-| `src/game/` | Game controller: turns, modes, browsing |
+| `src/uci/` | UCI engine process, engine list (JSON) |
+| `src/game/` | Game controller (turns, engines, clocks, browsing), time controls |
 | `src/ui/` | Board widget, move list, main window, theme, dialogs |
 | `resources/pieces/` | Piece SVGs (cburnett set, see its `LICENSE`) |
 | `tests/` | Rules tests (`verxgine_tests`), GUI tests (`verxgine_guitest`) |

@@ -1,17 +1,131 @@
 #include "game/gamecontroller.h"
 
+#include <QTimer>
+
 using namespace chess;
 
-GameController::GameController(QObject *parent) : QObject(parent) {}
+namespace {
+
+// Extra time a fixed-time engine gets before it is considered hung.
+constexpr qint64 WatchdogGraceMs = 5000;
+
+bool onlyKing(const Position &pos, Color c)
+{
+    for (Square s = 0; s < 64; ++s) {
+        Piece p = pos.at(s);
+        if (p != NoPiece && colorOf(p) == c && typeOf(p) != King)
+            return false;
+    }
+    return true;
+}
+
+} // namespace
+
+GameController::GameController(QObject *parent) : QObject(parent)
+{
+    flagTimer_ = new QTimer(this);
+    flagTimer_->setInterval(50);
+    connect(flagTimer_, &QTimer::timeout, this, &GameController::checkFlag);
+    watchdog_ = new QTimer(this);
+    watchdog_->setSingleShot(true);
+    connect(watchdog_, &QTimer::timeout, this, [this] {
+        Color side = game_.position().sideToMove();
+        loseFor(side, Termination::Timeout);
+        emit message(playerName(side) + " did not answer in time.");
+    });
+}
+
+GameController::~GameController()
+{
+    destroyEngines();
+}
+
+GameController::Mode GameController::mode() const
+{
+    int engines = setup_.engines[White].has_value() + setup_.engines[Black].has_value();
+    return engines == 0 ? Mode::HumanVsHuman : engines == 1 ? Mode::HumanVsEngine : Mode::EngineVsEngine;
+}
+
+void GameController::destroyEngines()
+{
+    for (UciEngine *&e : engines_) {
+        if (!e)
+            continue;
+        e->disconnect(this);
+        e->quit();
+        e->deleteLater();
+        e = nullptr;
+    }
+}
 
 void GameController::newGame(const Position &start)
 {
-    game_.reset(start);
+    GameSetup s;
+    s.start = start;
+    newGame(s);
+}
+
+void GameController::newGame(const GameSetup &setup)
+{
+    destroyEngines();
+    flagTimer_->stop();
+    watchdog_->stop();
+    clockRunning_ = false;
+
+    setup_ = setup;
+    game_.reset(setup.start);
     viewPly_ = 0;
+    remaining_ = {setup.timeControl.baseMs, setup.timeControl.baseMs};
+    running_ = !game_.isOver();
+    startingEngines_ = false;
+
+    if (running_) {
+        for (Color c : {White, Black}) {
+            if (!setup_.engines[c])
+                continue;
+            auto *e = new UciEngine(*setup_.engines[c], this);
+            engines_[c] = e;
+            const QString name = e->name();
+            connect(e, &UciEngine::lineSent, this, [this, name](const QString &l) { emit engineLine(name, true, l); });
+            connect(e, &UciEngine::lineReceived, this, [this, name](const QString &l) { emit engineLine(name, false, l); });
+            connect(e, &UciEngine::info, this, [this, c](const SearchInfo &i) { emit engineInfo(c, i); });
+            connect(e, &UciEngine::bestMove, this, [this, c](const QString &m) { onBestMove(c, m); });
+            connect(e, &UciEngine::failed, this, [this, c](const QString &r) { onEngineFailed(c, r); });
+            connect(e, &UciEngine::ready, this, &GameController::onEngineReady);
+            startingEngines_ = true;
+        }
+        // Both engines may be the same program: each still gets its own process.
+        for (UciEngine *e : engines_)
+            if (e)
+                e->start();
+    }
+
     emit movesChanged();
     emit viewChanged();
     if (game_.isOver())  // e.g. a pasted FEN that is already mate
         emit gameOver();
+    else if (!startingEngines_)
+        startTurn();
+}
+
+void GameController::onEngineReady()
+{
+    for (UciEngine *e : engines_)
+        if (e && !e->isReady())
+            return;
+    if (!startingEngines_ || !running_)
+        return;
+    // The clocks only start once every engine is loaded, so slow startups cost nothing.
+    startingEngines_ = false;
+    emit viewChanged();
+    startTurn();
+}
+
+void GameController::stopGame()
+{
+    if (!running_)
+        return;
+    finish(Result::Unfinished, Termination::Adjourned);
 }
 
 void GameController::setViewPly(int ply)
@@ -23,46 +137,217 @@ void GameController::setViewPly(int ply)
     emit viewChanged();
 }
 
-bool GameController::isHumanToMove() const
-{
-    return mode_ == Mode::HumanVsHuman;
-}
-
 std::vector<Move> GameController::humanMoves() const
 {
     // Moving while browsing an old position would silently rewrite history, so it is not allowed.
-    if (!isAtLatestPly() || game_.isOver() || !isHumanToMove())
+    if (!running_ || startingEngines_ || !isAtLatestPly() || game_.isOver()
+        || !setup_.isHuman(game_.position().sideToMove()))
         return {};
     return game_.position().legalMoves();
 }
 
 bool GameController::playHumanMove(const Move &m)
 {
-    if (!isAtLatestPly() || !isHumanToMove() || !game_.play(m))
+    if (humanMoves().empty() || !game_.position().isLegal(m))
         return false;
-    afterMove();
+    commitMove(m);
     return true;
 }
 
-void GameController::afterMove()
+void GameController::startTurn()
 {
+    if (!running_)
+        return;
+    if (setup_.timeControl.hasClock()) {
+        turnTimer_.start();
+        clockRunning_ = true;
+        flagTimer_->start();
+    }
+    if (!setup_.isHuman(game_.position().sideToMove()))
+        requestEngineMove();
+}
+
+QString GameController::positionCommand() const
+{
+    // Normal games send the move list, so engines see repetitions; anarchy mode
+    // (milestone 7) will send only the current FEN.
+    const std::string startFen = game_.startPosition().fen();
+    QString cmd = startFen == Position::StartFen ? QStringLiteral("position startpos")
+                                                 : "position fen " + QString::fromStdString(startFen);
+    if (game_.plyCount() > 0) {
+        cmd += " moves";
+        for (const PlayedMove &pm : game_.moves())
+            cmd += ' ' + QString::fromStdString(pm.move.uci());
+    }
+    return cmd;
+}
+
+QString GameController::goCommand() const
+{
+    const TimeControl &tc = setup_.timeControl;
+    if (tc.type == TimeControl::Type::Clock)
+        return QStringLiteral("go wtime %1 btime %2 winc %3 binc %3")
+            .arg(qMax<qint64>(1, remaining_[White]))
+            .arg(qMax<qint64>(1, remaining_[Black]))
+            .arg(tc.incrementMs);
+    if (tc.type == TimeControl::Type::MoveTime)
+        return QStringLiteral("go movetime %1").arg(tc.moveTimeMs);
+    return QStringLiteral("go movetime 1000");  // engines always need some limit
+}
+
+void GameController::requestEngineMove()
+{
+    Color side = game_.position().sideToMove();
+    UciEngine *e = engines_[side];
+    if (!e)
+        return;
+    e->go(positionCommand(), goCommand());
+    if (setup_.timeControl.type != TimeControl::Type::Clock) {
+        qint64 limit = setup_.timeControl.type == TimeControl::Type::MoveTime ? setup_.timeControl.moveTimeMs : 1000;
+        watchdog_->start(int(limit + WatchdogGraceMs));
+    }
+}
+
+void GameController::onBestMove(Color side, const QString &uci)
+{
+    // Late answers (after a timeout or a new game) are ignored.
+    if (!running_ || startingEngines_ || game_.position().sideToMove() != side)
+        return;
+    watchdog_->stop();
+    Move m = Move::fromUci(uci.toStdString());
+    if (m.isNull() || !game_.position().isLegal(m)) {
+        emit message(QStringLiteral("%1 played an illegal move: %2").arg(playerName(side), uci));
+        if (!stopClock())
+            return;
+        loseFor(side, Termination::IllegalMove);
+        return;
+    }
+    commitMove(m);
+}
+
+void GameController::onEngineFailed(Color side, const QString &reason)
+{
+    emit message(playerName(side) + ": " + reason);
+    if (running_)
+        loseFor(side, Termination::EngineError);
+}
+
+bool GameController::stopClock()
+{
+    if (!clockRunning_)
+        return true;
+    Color side = game_.position().sideToMove();
+    remaining_[side] -= turnTimer_.elapsed();
+    clockRunning_ = false;
+    flagTimer_->stop();
+    if (remaining_[side] <= 0) {
+        remaining_[side] = 0;
+        loseFor(side, Termination::Timeout);
+        return false;
+    }
+    remaining_[side] += setup_.timeControl.incrementMs;
+    return true;
+}
+
+void GameController::commitMove(const Move &m)
+{
+    if (!stopClock())
+        return;  // the move came too late
+    game_.play(m);
     viewPly_ = game_.plyCount();
     emit movesChanged();
     emit viewChanged();
-    if (game_.isOver())
-        emit gameOver();
+    if (game_.isOver()) {
+        finish(game_.result(), game_.termination());
+        return;
+    }
+    startTurn();
+}
+
+void GameController::checkFlag()
+{
+    if (!clockRunning_)
+        return;
+    Color side = game_.position().sideToMove();
+    if (remainingMs(side) <= 0) {
+        stopClock();  // reports the timeout itself
+    }
+}
+
+void GameController::loseFor(Color loser, Termination why)
+{
+    // Out of time against a lone king is a draw: the opponent could never mate.
+    if (why == Termination::Timeout && onlyKing(game_.position(), opposite(loser))) {
+        finish(Result::Draw, why);
+        return;
+    }
+    finish(loser == White ? Result::BlackWins : Result::WhiteWins, why);
+}
+
+void GameController::finish(Result result, Termination why)
+{
+    if (!running_)
+        return;
+    running_ = false;
+    startingEngines_ = false;
+    if (clockRunning_) {
+        remaining_[game_.position().sideToMove()] -= turnTimer_.elapsed();
+        clockRunning_ = false;
+    }
+    flagTimer_->stop();
+    watchdog_->stop();
+    if (!game_.isOver() || game_.termination() != why)
+        game_.setResult(result, why);
+    destroyEngines();
+    emit viewChanged();
+    emit gameOver();
+}
+
+qint64 GameController::remainingMs(Color c) const
+{
+    if (!setup_.timeControl.hasClock())
+        return 0;
+    qint64 r = remaining_[c];
+    if (clockRunning_ && game_.position().sideToMove() == c)
+        r -= turnTimer_.elapsed();
+    return qMax<qint64>(0, r);
+}
+
+bool GameController::isClockRunning(Color c) const
+{
+    return clockRunning_ && game_.position().sideToMove() == c;
+}
+
+QString GameController::playerName(Color c) const
+{
+    if (setup_.engines[c])
+        return setup_.engines[c]->name;
+    if (mode() == Mode::HumanVsEngine)
+        return "You";
+    return c == White ? "White" : "Black";
 }
 
 QString GameController::statusText() const
 {
-    if (!game_.isOver())
-        return game_.position().sideToMove() == White ? "White to move" : "Black to move";
+    if (!game_.isOver()) {
+        if (startingEngines_)
+            return "Starting engines…";
+        if (!running_)
+            return "Game stopped";
+        Color side = game_.position().sideToMove();
+        QString text = side == White ? "White to move" : "Black to move";
+        if (!setup_.isHuman(side))
+            text += "  ·  " + playerName(side) + " is thinking";
+        return text;
+    }
+    if (game_.termination() == Termination::Adjourned)
+        return "*  ·  Game stopped";
     QString result = QString::fromStdString(resultString(game_.result()));
     QString reason = QString::fromStdString(terminationText(game_.termination()));
     QString who;
     switch (game_.result()) {
-    case Result::WhiteWins: who = "White wins"; break;
-    case Result::BlackWins: who = "Black wins"; break;
+    case Result::WhiteWins: who = playerName(White) == "You" ? "You win" : playerName(White) + " wins"; break;
+    case Result::BlackWins: who = playerName(Black) == "You" ? "You win" : playerName(Black) + " wins"; break;
     default: who = "Draw"; break;
     }
     return reason.isEmpty() ? QStringLiteral("%1  ·  %2").arg(result, who)

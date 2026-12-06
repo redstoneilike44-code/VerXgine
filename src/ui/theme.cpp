@@ -54,6 +54,34 @@ void apply(QApplication &app)
         QPushButton:hover { border-color: #00e5ff; }
         QPushButton:pressed { background: #333; }
         QToolTip { border: 1px solid #444; }
+        /* Fusion draws radio buttons and checkboxes dark-on-dark: make them bright. */
+        QRadioButton::indicator, QCheckBox::indicator {
+            width: 14px; height: 14px; border: 2px solid #c8c8c8; background: #121212; }
+        QRadioButton::indicator { border-radius: 9px; }
+        QCheckBox::indicator { border-radius: 3px; }
+        QRadioButton::indicator:hover, QCheckBox::indicator:hover { border-color: #00e5ff; }
+        QRadioButton::indicator:checked {
+            border-color: #00e5ff;
+            background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5,
+                stop:0 #00e5ff, stop:0.5 #00e5ff, stop:0.56 #121212, stop:1 #121212); }
+        QCheckBox::indicator:checked { border-color: #00e5ff; background: #00e5ff; }
+        QRadioButton::indicator:disabled, QCheckBox::indicator:disabled { border-color: #555; }
+        QRadioButton:disabled, QCheckBox:disabled { color: #777; }
+        QGroupBox { font-weight: 600; color: #a8a8a8; }
+        QComboBox, QDoubleSpinBox, QSpinBox, QLineEdit {
+            background: #1c1c1c; border: 1px solid #555; border-radius: 4px; padding: 3px 6px; }
+        QComboBox:focus, QDoubleSpinBox:focus, QSpinBox:focus, QLineEdit:focus { border-color: #00e5ff; }
+        QComboBox:disabled, QDoubleSpinBox:disabled, QSpinBox:disabled, QLineEdit:disabled { color: #777; border-color: #333; }
+        QComboBox::drop-down { border: none; width: 20px; }
+        QComboBox::down-arrow { image: url(:/resources/ui/arrow-down.svg); width: 10px; height: 10px; }
+        QComboBox QAbstractItemView { background: #1c1c1c; border: 1px solid #555;
+            selection-background-color: #00e5ff; selection-color: #000; }
+        QAbstractSpinBox::up-button, QAbstractSpinBox::down-button { border: none; width: 18px; }
+        QAbstractSpinBox::up-arrow { image: url(:/resources/ui/arrow-up.svg); width: 9px; height: 9px; }
+        QAbstractSpinBox::down-arrow { image: url(:/resources/ui/arrow-down.svg); width: 9px; height: 9px; }
+        QComboBox::down-arrow:disabled, QAbstractSpinBox::up-arrow:disabled,
+        QAbstractSpinBox::down-arrow:disabled { image: none; }
+        QStatusBar { color: #ff9f1a; }
     )"));
 }
 

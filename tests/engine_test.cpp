@@ -1,0 +1,302 @@
+// Engine tests: UCI parsing, time controls, the engine store, and real games
+// against VerXhess / Stockfish (skipped if not installed) and fake engines
+// (small shell scripts written by the test) that misbehave on purpose.
+#include "game/gamecontroller.h"
+#include "game/timecontrol.h"
+#include "uci/engineconfig.h"
+#include "uci/uciengine.h"
+
+#include <QCoreApplication>
+#include <QFile>
+#include <QFileInfo>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+
+using namespace chess;
+
+class EngineTest : public QObject {
+    Q_OBJECT
+
+    QTemporaryDir tmp;
+
+    // A fake UCI engine: answers the handshake, then runs `onGo` (shell code) for every "go".
+    EngineConfig fakeEngine(const QString &name, const QString &onGo)
+    {
+        QString path = tmp.filePath(name + ".sh");
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly))
+            qFatal("cannot write %s", qPrintable(path));
+        f.write(QStringLiteral(
+                    "#!/bin/bash\n"
+                    "while read -r cmd rest; do\n"
+                    "  case \"$cmd\" in\n"
+                    "    uci) echo 'id name %1'; echo 'option name Style type combo default Solid var Solid var Wild';\n"
+                    "         echo 'option name Clear Hash type button'; echo uciok ;;\n"
+                    "    isready) echo readyok ;;\n"
+                    "    go) %2 ;;\n"
+                    "    quit) exit 0 ;;\n"
+                    "  esac\n"
+                    "done\n")
+                    .arg(name, onGo)
+                    .toUtf8());
+        f.close();
+        f.setPermissions(f.permissions() | QFileDevice::ExeOwner);
+        return EngineConfig{name, path, {}, {}, {}};
+    }
+
+    static std::optional<EngineConfig> installed(const QString &name)
+    {
+        for (const EngineConfig &e : EngineStore::detectDefaults())
+            if (e.name == name)
+                return e;
+        return std::nullopt;
+    }
+
+    static GameSetup humanVs(const EngineConfig &engine, Color human, TimeControl tc)
+    {
+        GameSetup s;
+        s.engines[opposite(human)] = engine;
+        s.timeControl = tc;
+        return s;
+    }
+
+private slots:
+    void optionParsing()
+    {
+        UciOption o;
+        QVERIFY(UciOption::parse("option name Hash type spin default 16 min 1 max 33554432", o));
+        QCOMPARE(o.name, QString("Hash"));
+        QVERIFY(o.type == UciOption::Type::Spin);
+        QCOMPARE(o.defaultValue, QString("16"));
+        QCOMPARE(o.min, 1);
+        QVERIFY(UciOption::parse("option name Clear Hash type button", o));
+        QCOMPARE(o.name, QString("Clear Hash"));
+        QVERIFY(o.type == UciOption::Type::Button);
+        QVERIFY(UciOption::parse("option name Style type combo default Normal var Solid var Normal var Risky Play", o));
+        QVERIFY(o.type == UciOption::Type::Combo);
+        QCOMPARE(o.vars, (QStringList{"Solid", "Normal", "Risky Play"}));
+        QVERIFY(UciOption::parse("option name SyzygyPath type string default <empty>", o));
+        QVERIFY(o.type == UciOption::Type::String);
+        QVERIFY(o.defaultValue.isEmpty());
+        QVERIFY(UciOption::parse("option name Ponder type check default false", o));
+        QVERIFY(o.type == UciOption::Type::Check);
+        QVERIFY(!UciOption::parse("option type spin", o));
+    }
+
+    void infoParsing()
+    {
+        SearchInfo i = SearchInfo::parse(
+            "info depth 12 seldepth 18 multipv 1 score cp -35 upperbound nodes 123456 nps 999 hashfull 12 "
+            "tbhits 0 time 250 pv e2e4 e7e5 g1f3");
+        QCOMPARE(i.depth, 12);
+        QCOMPARE(i.seldepth, 18);
+        QVERIFY(i.hasScore && !i.mate);
+        QCOMPARE(i.score, -35);
+        QVERIFY(i.upperbound);
+        QCOMPARE(i.nodes, 123456);
+        QCOMPARE(i.timeMs, 250);
+        QCOMPARE(i.pv, (QStringList{"e2e4", "e7e5", "g1f3"}));
+        i = SearchInfo::parse("info depth 30 score mate -3 wdl 0 0 1000 pv h7h8");
+        QVERIFY(i.mate);
+        QCOMPARE(i.score, -3);
+        QCOMPARE(i.pv, QStringList{"h7h8"});
+        i = SearchInfo::parse("info string NNUE evaluation using nn-1a298aa575a0.nnue");
+        QCOMPARE(i.string, QString("NNUE evaluation using nn-1a298aa575a0.nnue"));
+    }
+
+    void timeControls()
+    {
+        TimeControl tc;
+        QVERIFY(TimeControl::parse("5+0.05", tc));
+        QVERIFY(tc.type == TimeControl::Type::Clock);
+        QCOMPARE(tc.baseMs, 300000);
+        QCOMPARE(tc.incrementMs, 50);
+        QCOMPARE(tc.toString(), QString("5+0.05"));
+        QVERIFY(TimeControl::parse("3 + 2", tc));
+        QCOMPARE(tc.toString(), QString("3+2"));
+        QVERIFY(TimeControl::parse("0.5s/move", tc));
+        QCOMPARE(tc.moveTimeMs, 500);
+        QCOMPARE(tc.toString(), QString("0.5s/move"));
+        QVERIFY(!TimeControl::parse("five minutes", tc));
+        QVERIFY(!TimeControl::parse("0+1", tc));
+        QCOMPARE(formatClock(300000), QString("5:00"));
+        QCOMPARE(formatClock(61000), QString("1:01"));
+        QCOMPARE(formatClock(9870), QString("0:09.8"));
+        QCOMPARE(formatClock(-5), QString("0:00.0"));
+        QCOMPARE(formatClock(3723000), QString("1:02:03"));
+    }
+
+    void engineStore()
+    {
+        QString path = tmp.filePath("store/engines.json");
+        EngineStore store(path);
+        QVERIFY(store.load());
+        QVERIFY(QFileInfo::exists(path));  // first run writes the preloaded list
+        store.engines().clear();
+        store.engines() << EngineConfig{"Test", "/bin/true", {"--x"}, "/tmp", {{"Hash", "32"}}};
+        QVERIFY(store.save());
+        EngineStore again(path);
+        QVERIFY(again.load());
+        QCOMPARE(again.engines().size(), 1);
+        const EngineConfig *e = again.find("Test");
+        QVERIFY(e);
+        QCOMPARE(e->arguments, QStringList{"--x"});
+        QCOMPARE(e->options.value("Hash"), QString("32"));
+        QCOMPARE(e->effectiveWorkingDirectory(), QString("/tmp"));
+    }
+
+    void detectsInstalledEngines()
+    {
+        QStringList names;
+        for (const EngineConfig &e : EngineStore::detectDefaults())
+            names << e.name + " = " + e.command;
+        qInfo().noquote() << "detected:" << names.join(", ");
+        if (names.isEmpty())
+            QSKIP("no known engines installed");
+    }
+
+    void rawEngineHandshakeAndSearch()
+    {
+        auto vx = installed("VerXhess");
+        if (!vx)
+            QSKIP("VerXhess not installed");
+        UciEngine e(*vx);
+        QSignalSpy ready(&e, &UciEngine::ready);
+        QSignalSpy best(&e, &UciEngine::bestMove);
+        QSignalSpy sent(&e, &UciEngine::lineSent);
+        e.start({{"Hash", "16"}, {"NoSuchOption", "1"}});
+        QVERIFY(ready.wait(10000));
+        QVERIFY(!e.options().isEmpty());
+        QVERIFY(!e.idName().isEmpty());
+        QStringList sentLines;
+        for (const auto &args : sent)
+            sentLines << args.at(0).toString();
+        QVERIFY(sentLines.contains("setoption name Hash value 16"));
+        QVERIFY(!sentLines.join('\n').contains("NoSuchOption"));  // undeclared options are skipped
+        e.go("position startpos moves e2e4", "go movetime 200");
+        QVERIFY(best.wait(5000));
+        Move m = Move::fromUci(best.at(0).at(0).toString().toStdString());
+        QVERIFY(Position().after(Move::fromUci("e2e4")).isLegal(m));
+    }
+
+    void humanVsVerXhess()
+    {
+        auto vx = installed("VerXhess");
+        if (!vx)
+            QSKIP("VerXhess not installed");
+        GameController c;
+        QSignalSpy moves(&c, &GameController::movesChanged);
+        c.newGame(humanVs(*vx, White, TimeControl::moveTime(200)));
+        QTRY_VERIFY_WITH_TIMEOUT(!c.isStartingEngines(), 10000);
+        QCOMPARE(c.playerName(White), QString("You"));
+        QCOMPARE(c.playerName(Black), QString("VerXhess"));
+        QVERIFY(c.playHumanMove(Move::fromUci("e2e4")));
+        QVERIFY(c.humanMoves().empty());  // engine's turn now
+        QVERIFY(!c.playHumanMove(Move::fromUci("d2d4")));
+        QTRY_COMPARE_WITH_TIMEOUT(c.game().plyCount(), 2, 5000);
+        QVERIFY(!c.humanMoves().empty());
+        QVERIFY(c.isRunning());
+    }
+
+    void humanAsBlackVsStockfishWithClock()
+    {
+        auto sf = installed("Stockfish");
+        if (!sf)
+            QSKIP("Stockfish not installed");
+        GameController c;
+        QSignalSpy info(&c, &GameController::engineInfo);
+        c.newGame(humanVs(*sf, Black, TimeControl::clock(60000, 1000)));
+        // Stockfish moves first; its clock runs, then gains the increment.
+        QTRY_COMPARE_WITH_TIMEOUT(c.game().plyCount(), 1, 10000);
+        QVERIFY(c.remainingMs(White) > 55000);
+        QVERIFY(c.remainingMs(White) <= 61000);
+        QVERIFY(info.count() > 0);
+        QVERIFY(c.isClockRunning(Black));
+        QVERIFY(!c.humanMoves().empty());
+    }
+
+    void humanFlagsOnTime()
+    {
+        GameController c;
+        GameSetup s;  // You vs You, 0.3 s each
+        s.timeControl = TimeControl::clock(300, 0);
+        c.newGame(s);
+        QVERIFY(c.isClockRunning(White));
+        QTRY_VERIFY_WITH_TIMEOUT(c.game().isOver(), 3000);
+        QVERIFY(c.game().termination() == Termination::Timeout);
+        QVERIFY(c.game().result() == Result::BlackWins);
+        QCOMPARE(c.statusText(), QString("0-1  ·  Black wins by time forfeit"));
+    }
+
+    void timeoutAgainstLoneKingIsDraw()
+    {
+        GameController c;
+        GameSetup s;
+        s.start.setFen("4k3/8/8/8/8/8/8/R3K3 w - - 0 1");  // Black has only a king
+        s.timeControl = TimeControl::clock(300, 0);
+        c.newGame(s);
+        QVERIFY(c.playHumanMove(Move::fromUci("a1a2")));
+        QTRY_VERIFY_WITH_TIMEOUT(c.game().isOver(), 3000);  // Black never moves and flags
+        QVERIFY(c.game().termination() == Termination::Timeout);
+        QVERIFY(c.game().result() == Result::WhiteWins);    // Black lost on time, White can mate
+
+        c.newGame(s);  // now White flags; Black has only a king: draw
+        QTRY_VERIFY_WITH_TIMEOUT(c.game().isOver(), 3000);
+        QVERIFY(c.game().result() == Result::Draw);
+    }
+
+    void illegalEngineMoveLoses()
+    {
+        GameController c;
+        QSignalSpy msg(&c, &GameController::message);
+        c.newGame(humanVs(fakeEngine("Cheater", "echo 'info depth 1 score cp 5 pv e7e4'; echo 'bestmove e7e4'"),
+                          White, TimeControl::moveTime(100)));
+        QTRY_VERIFY_WITH_TIMEOUT(!c.isStartingEngines(), 5000);
+        QVERIFY(c.playHumanMove(Move::fromUci("e2e4")));
+        QTRY_VERIFY_WITH_TIMEOUT(c.game().isOver(), 5000);
+        QVERIFY(c.game().termination() == Termination::IllegalMove);
+        QVERIFY(c.game().result() == Result::WhiteWins);
+        QCOMPARE(c.statusText(), QString("1-0  ·  You win by illegal move"));
+        QVERIFY(msg.count() >= 1);
+    }
+
+    void crashingEngineLoses()
+    {
+        GameController c;
+        c.newGame(humanVs(fakeEngine("Crasher", "exit 3"), Black, TimeControl::moveTime(100)));
+        QTRY_VERIFY_WITH_TIMEOUT(c.game().isOver(), 5000);
+        QVERIFY(c.game().termination() == Termination::EngineError);
+        QVERIFY(c.game().result() == Result::BlackWins);
+    }
+
+    void hungEngineForfeitsInFixedTimeGames()
+    {
+        GameController c;
+        c.newGame(humanVs(fakeEngine("Sleeper", ":"), Black, TimeControl::moveTime(100)));
+        // 100 ms move time + 5 s grace.
+        QTRY_VERIFY_WITH_TIMEOUT(c.game().isOver(), 8000);
+        QVERIFY(c.game().termination() == Termination::Timeout);
+        QVERIFY(c.game().result() == Result::BlackWins);
+    }
+
+    void stopGameAndNewGameDuringSearch()
+    {
+        auto sf = installed("Stockfish");
+        if (!sf)
+            QSKIP("Stockfish not installed");
+        GameController c;
+        c.newGame(humanVs(*sf, Black, TimeControl::moveTime(3000)));
+        QTRY_VERIFY_WITH_TIMEOUT(!c.isStartingEngines(), 10000);
+        c.stopGame();  // mid-search
+        QVERIFY(!c.isRunning());
+        QVERIFY(c.statusText().contains("stopped"));
+        c.newGame(humanVs(*sf, White, TimeControl::moveTime(100)));
+        QTRY_VERIFY_WITH_TIMEOUT(!c.isStartingEngines(), 10000);
+        QVERIFY(c.playHumanMove(Move::fromUci("d2d4")));
+        QTRY_COMPARE_WITH_TIMEOUT(c.game().plyCount(), 2, 5000);
+    }
+};
+
+QTEST_MAIN(EngineTest)
+#include "engine_test.moc"

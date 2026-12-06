@@ -4,10 +4,15 @@
 #include "game/gamecontroller.h"
 #include "ui/boardwidget.h"
 #include "ui/mainwindow.h"
+#include "ui/newgamedialog.h"
 #include "ui/theme.h"
 
 #include <QApplication>
+#include <QComboBox>
 #include <QMouseEvent>
+#include <QPlainTextEdit>
+#include <QRadioButton>
+#include <QTemporaryDir>
 #include <QTest>
 
 using namespace chess;
@@ -213,9 +218,64 @@ private slots:
         shot("lastmove", board);
     }
 
+    void newGameDialog()
+    {
+        QList<EngineConfig> engines{{"VerXhess", "/bin/true", {}, {}, {}}, {"Stockfish", "/bin/true", {}, {}, {}}};
+        NewGameDialog dlg(engines);
+        dlg.show();
+        // Pick You vs Engine, Black, fixed time, through the real widgets.
+        for (QRadioButton *b : dlg.findChildren<QRadioButton *>()) {
+            if (b->text().startsWith("You vs Engine") || b->text().startsWith("Fixed time"))
+                b->setChecked(true);
+        }
+        auto combos = dlg.findChildren<QComboBox *>();
+        for (QComboBox *c : combos)
+            if (c->findText("Random") >= 0)
+                c->setCurrentIndex(1);  // Black
+        shot("newgame", &dlg);
+        GameSetup s = dlg.setup();
+        QVERIFY(s.isHuman(Black));
+        QVERIFY(!s.isHuman(White));
+        QVERIFY(s.timeControl.type == TimeControl::Type::MoveTime);
+        // "No clock" is not allowed with an engine.
+        for (QRadioButton *b : dlg.findChildren<QRadioButton *>())
+            if (b->text() == "No clock")
+                QVERIFY(!b->isEnabled());
+    }
+
+    void engineGameScreenshot()
+    {
+        QTemporaryDir tmp;
+        MainWindow w(tmp.filePath("engines.json"));  // first run: detects installed engines
+        w.resize(1280, 860);
+        w.show();
+        std::optional<EngineConfig> vx;
+        for (const EngineConfig &e : EngineStore::detectDefaults())
+            if (e.name == "VerXhess")
+                vx = e;
+        if (!vx)
+            QSKIP("VerXhess not installed");
+        GameSetup s;
+        s.engines[Black] = vx;
+        s.timeControl = TimeControl::clock(20000, 100);  // fast, so the test stays quick
+        GameController *c = w.controller();
+        c->newGame(s);
+        QTRY_VERIFY_WITH_TIMEOUT(!c->isStartingEngines(), 10000);
+        for (const char *m : {"e2e4", "g1f3", "f1c4"}) {
+            QTRY_VERIFY_WITH_TIMEOUT(!c->humanMoves().empty(), 15000);
+            QVERIFY(c->playHumanMove(Move::fromUci(m)) || c->playHumanMove(Move::fromUci("d2d4")));
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(c->game().plyCount(), 6, 15000);
+        QTest::qWait(300);
+        auto *debug = w.findChild<QPlainTextEdit *>();
+        QVERIFY(debug);
+        shot("enginegame", &w);
+    }
+
     void mainWindowScreenshot()
     {
-        MainWindow w;
+        QTemporaryDir tmp;  // keep the real ~/.config/verxgine/engines.json out of tests
+        MainWindow w(tmp.filePath("engines.json"));
         w.resize(1280, 860);
         w.show();
         QVERIFY(QTest::qWaitForWindowExposed(&w));
