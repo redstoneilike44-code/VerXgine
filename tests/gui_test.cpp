@@ -15,6 +15,7 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QCheckBox>
+#include <QDialogButtonBox>
 #include <QFile>
 #include <QInputDialog>
 #include <QMessageBox>
@@ -650,6 +651,85 @@ private slots:
         QVERIFY(c->game().result() == Result::WhiteWins);
         QVERIFY(c->game().termination() == Termination::Resignation);
         QVERIFY(!c->resigningSide());
+    }
+
+    // Buttons in one row must line up: same height and top edge (and, for the
+    // navigation row, exactly the same size).
+    static void checkRow(const QList<QWidget *> &row, bool sameWidth, const char *what)
+    {
+        for (QWidget *w : row) {
+            QVERIFY2(w, what);
+            const QWidget *first = row.first();
+            const QPoint top = w->mapTo(w->window(), QPoint(0, 0)), firstTop = first->mapTo(first->window(), QPoint(0, 0));
+            QVERIFY2(w->height() == first->height() && top.y() == firstTop.y(),
+                     qPrintable(QStringLiteral("%1: %2 is %3x%4 at y %5, %6 is %7x%8 at y %9")
+                                    .arg(what, w->objectName()).arg(w->width()).arg(w->height()).arg(top.y())
+                                    .arg(first->objectName()).arg(first->width()).arg(first->height()).arg(firstTop.y())));
+            if (sameWidth)
+                QVERIFY2(w->width() == first->width(), qPrintable(QString(what) + ": " + w->objectName()));
+        }
+    }
+
+    void buttonAndClockSizesMatch()
+    {
+        QTemporaryDir tmp;
+        QFile f(tmp.filePath("one.pgn"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("[White \"Stockfish\"]\n[Black \"VerXhess\"]\n[Result \"*\"]\n\n1. e4 *\n");
+        f.close();
+        MainWindow w(tmp.filePath("engines.json"));
+        w.resize(1280, 860);
+        w.show();
+        QVERIFY(w.loadPgnFile(f.fileName()));
+        QTest::qWait(50);
+
+        QList<QWidget *> nav;
+        for (const char *n : {"navFirst", "navPrevious", "navNext", "navLast", "navFlip"})
+            nav << w.findChild<QPushButton *>(n);
+        checkRow(nav, true, "navigation");
+        for (QWidget *b : nav)
+            QCOMPARE(b->size(), QSize(76, 32));
+        // The icons all have the same height too (they are painted, not font glyphs).
+        for (QWidget *b : nav)
+            QCOMPARE(static_cast<QPushButton *>(b)->icon().availableSizes().value(0),
+                     static_cast<QPushButton *>(nav.first())->icon().availableSizes().value(0));
+
+        auto *white = w.findChild<QLabel *>("whiteClock"), *black = w.findChild<QLabel *>("blackClock");
+        QVERIFY(white && black);
+        QVERIFY(white->text().contains("Stockfish") && black->text().contains("VerXhess"));
+        QCOMPARE(white->size(), black->size());
+        shot("nav_buttons", w.findChild<QPushButton *>("navFirst")->parentWidget());
+
+        // Other button rows.
+        QList<QWidget *> debugRow;
+        for (QPushButton *b : w.findChildren<QPushButton *>())
+            if (b->text() == "Clear")
+                debugRow << b;
+        QCOMPARE(debugRow.size(), 1);
+
+        EngineManagerDialog mgr({});
+        mgr.show();
+        QTest::qWait(20);
+        QList<QWidget *> mgrRow;
+        for (QPushButton *b : mgr.findChildren<QPushButton *>())
+            if (b->text() == "Add…" || b->text() == "Remove")
+                mgrRow << b;
+        QCOMPARE(mgrRow.size(), 2);
+        checkRow(mgrRow, false, "engine manager list buttons");
+        QList<QWidget *> mgrBox;
+        for (QDialogButtonBox *bb : mgr.findChildren<QDialogButtonBox *>())
+            for (QAbstractButton *b : bb->buttons())
+                mgrBox << b;
+        checkRow(mgrBox, false, "engine manager OK/Cancel");
+
+        NewGameDialog dlg({});
+        dlg.show();
+        QTest::qWait(20);
+        QList<QWidget *> dlgRow;
+        for (QAbstractButton *b : dlg.findChild<QDialogButtonBox *>()->buttons())
+            dlgRow << b;
+        QCOMPARE(dlgRow.size(), 2);
+        checkRow(dlgRow, false, "new game Start/Cancel");
     }
 
     void newGameFromShownPosition()

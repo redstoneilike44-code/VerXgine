@@ -32,6 +32,8 @@
 #include <QLabel>
 #include <QMenuBar>
 #include <QPlainTextEdit>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QShortcut>
 #include <QSplitter>
@@ -49,6 +51,51 @@ QLabel *sectionTitle(const QString &text)
     auto *l = new QLabel(text.toUpper());
     l->setObjectName("sectionTitle");
     return l;
+}
+
+// Navigation symbols, painted from simple shapes. Font glyphs like ⏭ come from
+// whichever fallback font has them (often a taller emoji font), which made one
+// button bigger than the rest.
+enum class NavIcon { First, Previous, Next, Last, Flip };
+
+QIcon navIcon(NavIcon kind)
+{
+    constexpr int S = 18;  // logical size; drawn at 3x for sharp edges on HiDPI
+    QPixmap pm(S * 3, S * 3);
+    pm.fill(Qt::transparent);
+    pm.setDevicePixelRatio(3);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(theme::Text);
+    auto triangle = [&](double x, bool right) {  // 8 wide, 12 high, centered vertically
+        QPainterPath path;
+        path.moveTo(right ? x : x + 8, 3);
+        path.lineTo(right ? x + 8 : x, 9);
+        path.lineTo(right ? x : x + 8, 15);
+        path.closeSubpath();
+        p.drawPath(path);
+    };
+    auto bar = [&](double x) { p.drawRect(QRectF(x, 3, 2.5, 12)); };
+    switch (kind) {
+    case NavIcon::First:    bar(3);  triangle(6.5, false); break;
+    case NavIcon::Previous: triangle(5, false); break;
+    case NavIcon::Next:     triangle(5, true); break;
+    case NavIcon::Last:     triangle(3.5, true); bar(12.5); break;
+    case NavIcon::Flip: {
+        // Up arrow on the left, down arrow on the right.
+        QPen pen(theme::Text, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
+        p.drawLine(QPointF(6, 4), QPointF(6, 14));
+        p.drawPolyline(QPolygonF({{3, 7}, {6, 4}, {9, 7}}));
+        p.drawLine(QPointF(12, 4), QPointF(12, 14));
+        p.drawPolyline(QPolygonF({{9, 11}, {12, 14}, {15, 11}}));
+        break;
+    }
+    }
+    p.end();
+    return QIcon(pm);
 }
 
 QLabel *makeClock()
@@ -194,6 +241,8 @@ QWidget *MainWindow::createSidePanel()
     // The top clock belongs to the player at the top of the board; flipping swaps them.
     blackClock_ = makeClock();
     whiteClock_ = makeClock();
+    blackClock_->setObjectName("blackClock");
+    whiteClock_->setObjectName("whiteClock");
     clockLayout_ = new QVBoxLayout;
     clockLayout_->setSpacing(8);
     clockLayout_->addWidget(blackClock_);
@@ -246,18 +295,27 @@ QWidget *MainWindow::createNavigationBar()
     auto *h = new QHBoxLayout(bar);
     h->setContentsMargins(0, 0, 0, 0);
     h->setSpacing(4);
-    auto button = [&](const QString &text, const QString &tip, auto fn) {
-        auto *b = new QPushButton(text);
+    // One fixed size for all five, centered: they never stretch apart.
+    h->addStretch(1);
+    auto button = [&](NavIcon icon, const QString &name, const QString &tip, auto fn) {
+        auto *b = new QPushButton;
+        b->setObjectName(name);
+        b->setIcon(navIcon(icon));
+        b->setIconSize(QSize(18, 18));
+        b->setFixedSize(76, 32);
         b->setToolTip(tip);
         b->setFocusPolicy(Qt::NoFocus);
         connect(b, &QPushButton::clicked, this, fn);
         h->addWidget(b);
     };
-    button("⏮", "First position (Home)", [this] { controller_->setViewPly(0); });
-    button("◀", "Previous move (Left)", [this] { controller_->setViewPly(controller_->viewPly() - 1); });
-    button("▶", "Next move (Right)", [this] { controller_->setViewPly(controller_->viewPly() + 1); });
-    button("⏭", "Last position (End)", [this] { controller_->setViewPly(controller_->game().plyCount()); });
-    button("⇅", "Flip board (Ctrl+F)", [this] { setFlipped(!board_->isFlipped()); });
+    button(NavIcon::First, "navFirst", "First position (Home)", [this] { controller_->setViewPly(0); });
+    button(NavIcon::Previous, "navPrevious", "Previous move (Left)",
+           [this] { controller_->setViewPly(controller_->viewPly() - 1); });
+    button(NavIcon::Next, "navNext", "Next move (Right)", [this] { controller_->setViewPly(controller_->viewPly() + 1); });
+    button(NavIcon::Last, "navLast", "Last position (End)",
+           [this] { controller_->setViewPly(controller_->game().plyCount()); });
+    button(NavIcon::Flip, "navFlip", "Flip board (Ctrl+F)", [this] { setFlipped(!board_->isFlipped()); });
+    h->addStretch(1);
     return bar;
 }
 
