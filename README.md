@@ -12,7 +12,7 @@ A dark, minimalist desktop chess GUI for UCI engines, written in C++17 with Qt 6
 ## Build (Arch Linux)
 
 ```sh
-sudo pacman -S --needed qt6-base qt6-svg cmake gcc
+sudo pacman -S --needed qt6-base qt6-svg qt6-multimedia cmake gcc
 cmake -B build && cmake --build build -j16
 ./build/verxgine
 ```
@@ -77,6 +77,21 @@ VerXhess's `ShowTree` option (other engines don't have it and send no tree).
   Size = positions searched below it. Yellow = the main line.
 - Hover a circle for its line, score and node count.
 
+## Sounds
+
+Short, quiet wooden knocks for a move, capture, check, castling, promotion, the
+game end and low time (a soft tick-tock when your clock goes under 10 s). They
+are made by code at startup (`src/audio/soundsynth.cpp`): no sound files are
+downloaded or shipped, so there is no third-party license to follow.
+Stepping forward through a game (→) plays each move's sound too.
+
+View → Sound: **Sounds** on/off (Ctrl+M), **Volume** slider (letting go plays a
+sample), and **Own sounds**: put files named `move`, `capture`, `check`,
+`castle`, `promote`, `game-end` or `low-time` (`.wav`, `.ogg`, `.mp3`, `.flac`,
+`.opus`) in `~/.config/verxgine/sounds/` to replace the built-in ones. "Copy
+built-in sounds there" writes the built-in ones into a `built-in/` subfolder as
+a starting point; `./build/verxgine --export-sounds DIR` does the same.
+
 ## Anarchy mode
 
 Tick "Anarchy mode" in the New game dialog (any game mode). Then:
@@ -131,7 +146,7 @@ Game → Open saved games lists them; Game → Save games automatically turns it
   the board is read-only (press End to get back to the game).
 - Ctrl+F flips the board, Ctrl+D toggles the engine debug panel, Ctrl+N starts a new game.
 - Game → Resign (Ctrl+R) in games with a human player.
-- Ctrl+T opens the search tree panel.
+- Ctrl+T opens the search tree panel, Ctrl+M turns sounds on or off.
 - Help → Keyboard shortcuts (F1) lists them all. The window remembers its size and panels.
 
 ## Roadmap
@@ -144,7 +159,7 @@ Game → Open saved games lists them; Game → Save games automatically turns it
 6. Engine manager with options ✔
 7. Anarchy mode ✔
 8. PGN save/load, FEN copy/paste, polish ✔
-9. Extras: search tree panel ✔, sounds, piece sets and board themes, animation,
+9. Extras: search tree panel ✔, sounds ✔, piece sets and board themes, animation,
    arrows, analysis mode, matches, opening names, take back
 
 ## Layout

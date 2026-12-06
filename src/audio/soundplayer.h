@@ -1,0 +1,59 @@
+// Plays the game sounds. Each sound is the user's own file if there is one in
+// userDirectory() ("move.wav", "capture.ogg", ...), otherwise the built-in one
+// from soundsynth, written once to the cache folder.
+#pragma once
+
+#include "audio/soundsynth.h"
+#include "chess/game.h"
+
+#include <QHash>
+#include <QObject>
+#include <QString>
+
+class QAudioOutput;
+class QMediaPlayer;
+class QSoundEffect;
+
+class SoundPlayer : public QObject {
+    Q_OBJECT
+public:
+    // `silent`: never touch the audio device, only remember what would play (tests).
+    explicit SoundPlayer(bool silent, QObject *parent = nullptr);
+
+    bool isEnabled() const { return enabled_; }
+    void setEnabled(bool on);
+    int volume() const { return volume_; }  // 0..100
+    void setVolume(int percent);
+
+    void play(sound::Sound s);
+    // The sound for the move that led to `ply` (1 = first move): check, promotion,
+    // castling, capture or move. The game end has its own sound, played on its own.
+    static sound::Sound soundFor(const chess::Game &game, int ply);
+
+    // ~/.config/verxgine/sounds: own files here replace the built-in sounds.
+    static QString userDirectory();
+    // Writes the built-in sounds as .wav files into `dir`, e.g. as a start for own ones.
+    static bool exportBuiltIn(const QString &dir, QString *error = nullptr);
+    // Looks for own files again (after the user changed the folder).
+    void reload();
+    // The file used for a sound: an own file, or the generated one.
+    QString fileFor(sound::Sound s) const { return files_.value(int(s)); }
+    bool isCustom(sound::Sound s) const;
+
+    // For tests: what was played last, and how often anything was played.
+    std::optional<sound::Sound> lastPlayed() const { return lastPlayed_; }
+    int playCount() const { return playCount_; }
+
+private:
+    void applyVolume();
+
+    bool silent_;
+    bool enabled_ = true;
+    int volume_ = 60;
+    QHash<int, QString> files_;
+    QHash<int, QSoundEffect *> effects_;  // .wav: low latency
+    QHash<int, QMediaPlayer *> players_;  // other formats (.ogg, .mp3, .flac)
+    QAudioOutput *output_ = nullptr;
+    std::optional<sound::Sound> lastPlayed_;
+    int playCount_ = 0;
+};

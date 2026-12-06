@@ -9,6 +9,7 @@
 #include "ui/evalbar.h"
 #include "ui/mainwindow.h"
 #include "ui/newgamedialog.h"
+#include "audio/soundplayer.h"
 #include "ui/searchtreewidget.h"
 #include "chess/san.h"
 #include "ui/theme.h"
@@ -18,6 +19,9 @@
 #include <QComboBox>
 #include <QCheckBox>
 #include <QDialogButtonBox>
+#include <QDir>
+#include <QMenu>
+#include <QSlider>
 #include <QDockWidget>
 #include <QFile>
 #include <QInputDialog>
@@ -783,6 +787,156 @@ private slots:
         w.controller()->stopGame();
     }
 
+    void soundsAreQuietWoodenKnocks()
+    {
+        for (sound::Sound snd : sound::AllSounds) {
+            const std::vector<int16_t> x = sound::synthesize(snd);
+            const QString name = sound::name(snd);
+            QVERIFY2(!x.empty() && x.size() < size_t(sound::SampleRate), qPrintable(name));  // under a second
+            int peak = 0;
+            for (int16_t v : x)
+                peak = std::max(peak, std::abs(int(v)));
+            // Quiet: peaks between about -20 and -6 dBFS.
+            QVERIFY2(peak > 3000 && peak < 16500, qPrintable(name + ": peak " + QString::number(peak)));
+            // A knock, not a beep: loud only briefly (time above -20 dB of the peak, 5 ms windows).
+            const int win = sound::SampleRate / 200;
+            int loudWindows = 0;
+            for (size_t i = 0; i + win <= x.size(); i += win) {
+                double sum = 0;
+                for (int k = 0; k < win; ++k)
+                    sum += std::abs(int(x[i + k]));
+                loudWindows += sum / win > peak * 0.1;
+            }
+            QVERIFY2(loudWindows * 5 < 300, qPrintable(name + QStringLiteral(": loud for %1 ms").arg(loudWindows * 5)));
+            const QByteArray wav = sound::wavFile(x);
+            QVERIFY(wav.startsWith("RIFF") && wav.mid(8, 4) == "WAVE");
+            QCOMPARE(wav.size(), qsizetype(44 + 2 * x.size()));
+        }
+        // The same sounds on every run.
+        QVERIFY(sound::synthesize(sound::Sound::Capture) == sound::synthesize(sound::Sound::Capture));
+    }
+
+    void soundForEachKindOfMove()
+    {
+        using sound::Sound;
+        auto after = [](const char *fen, const char *uci) {
+            Game g;
+            Position p;
+            p.setFen(fen);
+            g.reset(p);
+            const Move m = Move::fromUci(uci);
+            if (!g.play(m)) {  // anarchy move
+                Position next = g.position();
+                next.makeAnarchyMove(m);
+                g.playForced(m, anarchySan(g.position(), m), false, next);
+            }
+            return SoundPlayer::soundFor(g, 1);
+        };
+        QVERIFY(after(Position::StartFen, "e2e4") == Sound::Move);
+        QVERIFY(after("4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1", "e4d5") == Sound::Capture);
+        QVERIFY(after("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", "e5d6") == Sound::Capture);  // en passant
+        QVERIFY(after("4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1", "e1g1") == Sound::Castle);
+        QVERIFY(after("8/P3k3/8/8/8/8/8/4K3 w - - 0 1", "a7a8q") == Sound::Promote);
+        QVERIFY(after("4k3/8/8/8/8/8/8/R3K3 w - - 0 1", "a1a8") == Sound::Check);
+        QVERIFY(after(Position::StartFen, "b1h7") == Sound::Capture);  // anarchy knight takes h7
+    }
+
+    void soundsInTheWindow()
+    {
+        using sound::Sound;
+        QTemporaryDir tmp;
+        MainWindow w(tmp.filePath("engines.json"));
+        SoundPlayer *sp = w.soundPlayer();
+        GameController *c = w.controller();
+        QVERIFY(sp->isEnabled());
+        QVERIFY(c->playHumanMove(Move::fromUci("f2f3")));
+        QVERIFY(sp->lastPlayed() == Sound::Move);
+        QVERIFY(c->playHumanMove(Move::fromUci("e7e5")));
+        QVERIFY(c->playHumanMove(Move::fromUci("g2g4")));
+        const int before = sp->playCount();
+        QVERIFY(c->playHumanMove(Move::fromUci("d8h4")));  // mate: one game-end sound, no check sound
+        QCOMPARE(sp->playCount(), before + 1);
+        QVERIFY(sp->lastPlayed() == Sound::GameEnd);
+
+        // Browsing forward plays the move's sound; jumping does not.
+        c->setViewPly(3);
+        w.stepForward();
+        QCOMPARE(c->viewPly(), 4);
+        QVERIFY(sp->lastPlayed() == Sound::Check);
+        const int count = sp->playCount();
+        w.stepForward();  // already at the end
+        QCOMPARE(sp->playCount(), count);
+
+        // Muted: nothing plays. Stopping a game makes no game-end sound.
+        sp->setEnabled(false);
+        w.startGame(GameSetup(), White);
+        QVERIFY(c->playHumanMove(Move::fromUci("e2e4")));
+        QCOMPARE(sp->playCount(), count);
+        sp->setEnabled(true);
+        c->stopGame();
+        QCOMPARE(sp->playCount(), count);
+
+        // Loading a game is silent.
+        QFile f(tmp.filePath("g.pgn"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("1. e4 e5 2. Nf3 Nc6 *\n");
+        f.close();
+        QVERIFY(w.loadPgnFile(f.fileName()));
+        QCOMPARE(sp->playCount(), count);
+
+        // Low time: one tick-tock when a human's clock goes under 10 s.
+        GameSetup s;
+        s.timeControl = TimeControl::clock(10300, 0);
+        w.startGame(s, White);
+        QTRY_VERIFY_WITH_TIMEOUT(sp->lastPlayed() == Sound::LowTime, 2000);
+        const int ticks = sp->playCount();
+        QTest::qWait(300);
+        QCOMPARE(sp->playCount(), ticks);  // only once
+        c->stopGame();
+
+        // The volume setting is kept.
+        sp->setVolume(35);
+        SoundPlayer other(true);
+        QCOMPARE(other.volume(), 35);
+        QVERIFY(w.findChild<QSlider *>("volume"));
+        // Screenshot of View -> Sound, opened.
+        w.resize(1280, 860);
+        w.show();
+        for (QMenu *m : w.findChildren<QMenu *>())
+            if (m->title() == "S&ound") {
+                m->popup(QPoint(0, 0));
+                QTest::qWait(100);
+                shot("sound_menu", m);
+                m->close();
+            }
+    }
+
+    void ownSoundFiles()
+    {
+        using sound::Sound;
+        // The test's own temporary config folder (see main), never the real one.
+        QVERIFY(SoundPlayer::userDirectory().startsWith(qEnvironmentVariable("XDG_CONFIG_HOME")));
+        SoundPlayer sp(true);
+        QVERIFY(!sp.isCustom(Sound::Capture));
+        QVERIFY(QFile::exists(sp.fileFor(Sound::Capture)));  // generated into the cache
+
+        QString error;
+        QVERIFY(SoundPlayer::exportBuiltIn(SoundPlayer::userDirectory() + "/built-in", &error));
+        QCOMPARE(QDir(SoundPlayer::userDirectory() + "/built-in").entryList({"*.wav"}).size(), 7);
+        sp.reload();
+        QVERIFY(!sp.isCustom(Sound::Capture));  // the subfolder is only a copy to start from
+
+        const QString own = SoundPlayer::userDirectory() + "/capture.ogg";
+        QVERIFY(QFile::copy(SoundPlayer::userDirectory() + "/built-in/move.wav", own));
+        sp.reload();
+        QVERIFY(sp.isCustom(Sound::Capture));
+        QCOMPARE(sp.fileFor(Sound::Capture), own);
+        QVERIFY(!sp.isCustom(Sound::Move));
+        QFile::remove(own);
+        sp.reload();
+        QVERIFY(!sp.isCustom(Sound::Capture));
+    }
+
     void newGameFromShownPosition()
     {
         Position p;
@@ -810,7 +964,14 @@ private slots:
 
 int main(int argc, char **argv)
 {
+    // Settings, sound folder, cache and saved games all go to a throwaway folder:
+    // a test that mutes the sound must not mute the real VerXgine.
+    QTemporaryDir home;
+    for (const char *var : {"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"})
+        qputenv(var, (home.path() + '/' + var).toUtf8());
     QApplication app(argc, argv);
+    QApplication::setOrganizationName("verxgine");
+    QApplication::setApplicationName("VerXgine");
     theme::apply(app);
     GuiTest t;
     return QTest::qExec(&t, argc, argv);

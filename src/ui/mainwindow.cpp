@@ -1,5 +1,6 @@
 #include "ui/mainwindow.h"
 #include "game/gamecontroller.h"
+#include "audio/soundplayer.h"
 #include "ui/boardwidget.h"
 #include "ui/enginedebugwidget.h"
 #include "ui/enginemanagerdialog.h"
@@ -14,6 +15,9 @@
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDesktopServices>
+#include <QSlider>
+#include <QWidgetAction>
 #include <QFile>
 #include <QInputDialog>
 #include <QMessageBox>
@@ -167,6 +171,8 @@ MainWindow::MainWindow(const QString &engineStorePath, QWidget *parent)
                         : QFileInfo(engineStorePath).absolutePath() + "/games.pgn";
 
     controller_ = new GameController(this);
+    // Tests run offscreen: they must never make noise, so the player only takes notes there.
+    sound_ = new SoundPlayer(QGuiApplication::platformName() == "offscreen", this);
     board_ = new BoardWidget;
     evalBar_ = new EvalBar;
     sidePanel_ = createSidePanel();
@@ -203,6 +209,10 @@ MainWindow::MainWindow(const QString &engineStorePath, QWidget *parent)
     restoreGeometry(st.value("window/geometry").toByteArray());
     restoreState(st.value("window/state").toByteArray());
     connect(controller_, &GameController::gameOver, this, &MainWindow::autoSave);
+    connect(controller_, &GameController::gameOver, this, [this] {
+        if (controller_->game().termination() != Termination::Adjourned)  // "Stop game" is not an ending
+            sound_->play(sound::Sound::GameEnd);
+    });
     // The panel being open is what turns ShowTree on (restoreState may have opened it).
     connect(treeDock_, &QDockWidget::visibilityChanged, this, [this] {
         controller_->setSearchTree(!treeDock_->isHidden());
@@ -237,7 +247,7 @@ MainWindow::MainWindow(const QString &engineStorePath, QWidget *parent)
         connect(sc, &QShortcut::activated, this, fn);
     };
     nav(Qt::Key_Left, [this] { controller_->setViewPly(controller_->viewPly() - 1); });
-    nav(Qt::Key_Right, [this] { controller_->setViewPly(controller_->viewPly() + 1); });
+    nav(Qt::Key_Right, [this] { stepForward(); });
     nav(Qt::Key_Home, [this] { controller_->setViewPly(0); });
     nav(Qt::Key_End, [this] { controller_->setViewPly(controller_->game().plyCount()); });
 
@@ -325,7 +335,7 @@ QWidget *MainWindow::createNavigationBar()
     button(NavIcon::First, "navFirst", "First position (Home)", [this] { controller_->setViewPly(0); });
     button(NavIcon::Previous, "navPrevious", "Previous move (Left)",
            [this] { controller_->setViewPly(controller_->viewPly() - 1); });
-    button(NavIcon::Next, "navNext", "Next move (Right)", [this] { controller_->setViewPly(controller_->viewPly() + 1); });
+    button(NavIcon::Next, "navNext", "Next move (Right)", [this] { stepForward(); });
     button(NavIcon::Last, "navLast", "Last position (End)",
            [this] { controller_->setViewPly(controller_->game().plyCount()); });
     button(NavIcon::Flip, "navFlip", "Flip board (Ctrl+F)", [this] { setFlipped(!board_->isFlipped()); });
@@ -392,6 +402,37 @@ void MainWindow::createMenus()
     debug->setText("Engine &debug");
     debug->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
     view->addAction(debug);
+    QMenu *soundMenu = view->addMenu("S&ound");
+    QAction *soundOn = soundMenu->addAction("&Sounds");
+    soundOn->setCheckable(true);
+    soundOn->setChecked(sound_->isEnabled());
+    soundOn->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M));
+    connect(soundOn, &QAction::toggled, sound_, &SoundPlayer::setEnabled);
+    // Volume: a slider right in the menu; letting go plays a move sound as a sample.
+    auto *volumeRow = new QWidget;
+    auto *vh = new QHBoxLayout(volumeRow);
+    vh->setContentsMargins(28, 4, 12, 4);
+    vh->addWidget(new QLabel("Volume"));
+    auto *slider = new QSlider(Qt::Horizontal);
+    slider->setObjectName("volume");
+    slider->setRange(0, 100);
+    slider->setValue(sound_->volume());
+    slider->setMinimumWidth(140);
+    auto *percent = new QLabel(QString::number(sound_->volume()) + " %");
+    percent->setMinimumWidth(QFontMetrics(percent->font()).horizontalAdvance("100 %"));
+    vh->addWidget(slider, 1);
+    vh->addWidget(percent);
+    connect(slider, &QSlider::valueChanged, this, [this, percent](int v) {
+        sound_->setVolume(v);
+        percent->setText(QString::number(v) + " %");
+    });
+    connect(slider, &QSlider::sliderReleased, this, [this] { sound_->play(sound::Sound::Move); });
+    auto *volumeAction = new QWidgetAction(soundMenu);
+    volumeAction->setDefaultWidget(volumeRow);
+    soundMenu->addAction(volumeAction);
+    soundMenu->addSeparator();
+    soundMenu->addAction("&Own sounds...", this, &MainWindow::showSoundFolder);
+
     QAction *tree = treeDock_->toggleViewAction();
     tree->setText("Search &tree");
     tree->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_T));
@@ -402,8 +443,35 @@ void MainWindow::createMenus()
     help->addAction("&About VerXgine", this, &MainWindow::showAbout);
 }
 
+void MainWindow::stepForward()
+{
+    const int ply = controller_->viewPly() + 1;
+    if (ply > controller_->game().plyCount())
+        return;
+    controller_->setViewPly(ply);
+    sound_->play(SoundPlayer::soundFor(controller_->game(), ply));
+}
+
+void MainWindow::playSoundsForNewMoves()
+{
+    const Game &game = controller_->game();
+    const int n = game.plyCount();
+    // A new game or a loaded one: nothing to play, just start counting from here.
+    if (n <= soundedPlies_ || controller_->isLoadedGame() || n > soundedPlies_ + 1) {
+        soundedPlies_ = n;
+        if (n == 0)
+            lowTimeWarned_ = {false, false};
+        return;
+    }
+    soundedPlies_ = n;
+    // A move that ends the game gets the game-end sound instead (from gameOver).
+    if (!game.isOver())
+        sound_->play(SoundPlayer::soundFor(game, n));
+}
+
 void MainWindow::onMovesChanged()
 {
+    playSoundsForNewMoves();
     const Game &game = controller_->game();
     std::vector<bool> referee(game.plyCount());
     for (int ply = 1; ply <= game.plyCount(); ++ply)
@@ -447,6 +515,12 @@ void MainWindow::updateClocks()
     const bool hasClock = controller_->setup().timeControl.hasClock();
     for (Color c : {White, Black}) {
         qint64 ms = controller_->remainingMs(c);
+        // Low on time: one soft tick-tock for a human player, the first time under 10 s.
+        if (hasClock && controller_->isClockRunning(c) && controller_->setup().isHuman(c) && ms < 10000
+            && !lowTimeWarned_[c]) {
+            lowTimeWarned_[c] = true;
+            sound_->play(sound::Sound::LowTime);
+        }
         bool active = live && game.position().sideToMove() == c;
         setClock(c == White ? whiteClock_ : blackClock_, controller_->playerName(c),
                  hasClock ? formatClock(ms) : QStringLiteral("–"), active, hasClock && ms < 10000);
@@ -725,6 +799,65 @@ void MainWindow::dropEvent(QDropEvent *e)
         }
 }
 
+void MainWindow::showSoundFolder()
+{
+    const QString dir = SoundPlayer::userDirectory();
+    QDialog dlg(this);
+    dlg.setWindowTitle("Own sounds");
+    auto *v = new QVBoxLayout(&dlg);
+    v->setContentsMargins(20, 20, 20, 16);
+    auto *text = new QLabel;
+    text->setTextFormat(Qt::RichText);
+    text->setWordWrap(true);
+    text->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto refresh = [this, text, dir] {
+        QString rows;
+        for (sound::Sound s : sound::AllSounds) {
+            const bool own = sound_->isCustom(s);
+            rows += QStringLiteral("<tr><td style='padding-right:16px'><b>%1</b></td><td style='color:%2'>%3</td></tr>")
+                        .arg(sound::name(s), own ? theme::Cyan.name() : theme::TextDim.name(),
+                             own ? QFileInfo(sound_->fileFor(s)).fileName().toHtmlEscaped() : "built-in");
+        }
+        text->setText(QStringLiteral(
+                          "<p>Put sound files in<br><b style='color:%1'>%2</b></p>"
+                          "<p>named after the sound, e.g. <b>move.wav</b> or <b>capture.ogg</b> "
+                          "(.wav, .ogg, .mp3, .flac, .opus; .wav plays with the least delay). "
+                          "A file there replaces the built-in sound; delete it to get the built-in one back.</p>"
+                          "<table>%3</table>")
+                          .arg(theme::Orange.name(), dir.toHtmlEscaped(), rows));
+    };
+    refresh();
+    v->addWidget(text);
+    auto *buttons = new QHBoxLayout;
+    auto *open = new QPushButton("Open folder");
+    auto *exportBuiltIn = new QPushButton("Copy built-in sounds there");
+    exportBuiltIn->setToolTip("Writes the built-in sounds into a \"built-in\" subfolder, as a start for your own");
+    auto *reload = new QPushButton("Reload");
+    auto *close = new QPushButton("Close");
+    for (QPushButton *b : {open, exportBuiltIn, reload})
+        buttons->addWidget(b);
+    buttons->addStretch(1);
+    buttons->addWidget(close);
+    v->addLayout(buttons);
+    connect(open, &QPushButton::clicked, this, [dir] {
+        QDir().mkpath(dir);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+    });
+    connect(exportBuiltIn, &QPushButton::clicked, this, [this, dir] {
+        QString error;
+        if (SoundPlayer::exportBuiltIn(dir + "/built-in", &error))
+            statusBar()->showMessage("Built-in sounds written to " + dir + "/built-in", 8000);
+        else
+            showMessage("Could not write the sounds: " + error);
+    });
+    connect(reload, &QPushButton::clicked, this, [this, refresh] {
+        sound_->reload();
+        refresh();
+    });
+    connect(close, &QPushButton::clicked, &dlg, &QDialog::accept);
+    dlg.exec();
+}
+
 void MainWindow::showShortcuts()
 {
     struct Row { const char *keys, *what; };
@@ -735,7 +868,7 @@ void MainWindow::showShortcuts()
         {"Ctrl+Alt+C", "Copy FEN of the shown position"}, {"Ctrl+Alt+V", "Paste FEN"},
         {"← →", "Previous / next move"},  {"Home End", "Start / last move"},
         {"Ctrl+F", "Flip board"},          {"Ctrl+D", "Engine debug panel"},
-        {"Ctrl+T", "Search tree panel (VerXhess)"},
+        {"Ctrl+T", "Search tree panel (VerXhess)"}, {"Ctrl+M", "Sounds on/off"},
         {"Ctrl+E", "Manage engines"},      {"F1", "This list"},
         {"Ctrl+Q", "Quit"},
     };

@@ -8,7 +8,7 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Svg Test)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Svg Multimedia Test)
 qt_standard_project_setup()
 
 # The rules module has no Qt dependency, so the perft test and the GUI share it.
@@ -36,6 +36,8 @@ qt_add_library(verxgine_ui STATIC
     src/ui/enginedebugwidget.h src/ui/enginedebugwidget.cpp
     src/ui/searchtreewidget.h src/ui/searchtreewidget.cpp
     src/uci/searchtree.h src/uci/searchtree.cpp
+    src/audio/soundsynth.h src/audio/soundsynth.cpp
+    src/audio/soundplayer.h src/audio/soundplayer.cpp
     src/ui/newgamedialog.h src/ui/newgamedialog.cpp
     src/ui/enginemanagerdialog.h src/ui/enginemanagerdialog.cpp
     src/ui/mainwindow.h src/ui/mainwindow.cpp
@@ -50,7 +52,7 @@ qt_add_resources(verxgine_ui "assets"
         resources/pieces/bB.svg resources/pieces/bN.svg resources/pieces/bP.svg
         resources/ui/arrow-down.svg resources/ui/arrow-up.svg
 )
-target_link_libraries(verxgine_ui PUBLIC verxgine_chess Qt6::Widgets Qt6::Svg)
+target_link_libraries(verxgine_ui PUBLIC verxgine_chess Qt6::Widgets Qt6::Svg Qt6::Multimedia)
 target_compile_options(verxgine_ui PRIVATE -Wall -Wextra)
 target_compile_definitions(verxgine_ui PUBLIC PROJECT_VERSION="${PROJECT_VERSION}")
 

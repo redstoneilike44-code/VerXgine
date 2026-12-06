@@ -16,6 +16,7 @@ class EngineDebugWidget;
 class EngineOutputWidget;
 class MoveListWidget;
 class SearchTreeWidget;
+class SoundPlayer;
 class QAction;
 class QDockWidget;
 class QLabel;
@@ -44,6 +45,9 @@ public:
     // Where every finished or stopped game is appended (Game -> Save games automatically).
     QString autoSavePath() const { return autoSavePath_; }
     SearchTreeWidget *searchTreeWidget() const { return tree_; }
+    SoundPlayer *soundPlayer() const { return sound_; }
+    // Shows the next move and plays its sound, like the Next button and the Right key.
+    void stepForward();
     QDockWidget *searchTreeDock() const { return treeDock_; }
 
 protected:
@@ -63,6 +67,8 @@ private:
     void autoSave();
     void updateTitle();
     void showShortcuts();
+    void showSoundFolder();
+    void playSoundsForNewMoves();
     void showEngineManager();
     std::optional<Evaluation> evaluationAt(int ply) const;
 
@@ -88,6 +94,9 @@ private:
     EngineDebugWidget *debug_ = nullptr;
     QDockWidget *treeDock_ = nullptr;
     SearchTreeWidget *tree_ = nullptr;
+    SoundPlayer *sound_ = nullptr;
+    int soundedPlies_ = 0;                  // moves that already made their sound
+    std::array<bool, 2> lowTimeWarned_{};   // the warning sounds once per side and game
     QTimer *clockTimer_ = nullptr;
     QAction *resignAction_ = nullptr;
     QAction *autoSaveAction_ = nullptr;
