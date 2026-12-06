@@ -1,0 +1,221 @@
+// GUI tests: real mouse events on the board widget, wired to a GameController
+// the same way the main window does it. Runs offscreen.
+// Set VERXGINE_SHOT_DIR=/some/dir to also save screenshots of interesting states.
+#include "game/gamecontroller.h"
+#include "ui/boardwidget.h"
+#include "ui/mainwindow.h"
+#include "ui/theme.h"
+
+#include <QApplication>
+#include <QMouseEvent>
+#include <QTest>
+
+using namespace chess;
+
+class GuiTest : public QObject {
+    Q_OBJECT
+
+    // The board is 400x400, so each square is 50 px and a1 is bottom-left.
+    static QPoint center(const char *square)
+    {
+        Square s = parseSquare(square);
+        return {fileOf(s) * 50 + 25, (7 - rankOf(s)) * 50 + 25};
+    }
+
+    void send(QEvent::Type type, QPoint p, Qt::MouseButtons buttons, QWidget *target = nullptr)
+    {
+        if (!target)
+            target = board;
+        QMouseEvent e(type, QPointF(p), target->mapToGlobal(QPointF(p)), Qt::LeftButton, buttons,
+                      Qt::NoModifier);
+        QApplication::sendEvent(target, &e);
+    }
+    void click(const char *sq)
+    {
+        send(QEvent::MouseButtonPress, center(sq), Qt::LeftButton);
+        send(QEvent::MouseButtonRelease, center(sq), Qt::NoButton);
+    }
+    void drag(const char *from, const char *to)
+    {
+        QPoint a = center(from), b = center(to);
+        send(QEvent::MouseButtonPress, a, Qt::LeftButton);
+        send(QEvent::MouseMove, (a + b) / 2, Qt::LeftButton);
+        send(QEvent::MouseMove, b, Qt::LeftButton);
+        send(QEvent::MouseButtonRelease, b, Qt::NoButton);
+    }
+    void shot(const QString &name, QWidget *w)
+    {
+        QString dir = qEnvironmentVariable("VERXGINE_SHOT_DIR");
+        if (!dir.isEmpty())
+            w->grab().save(dir + "/" + name + ".png");
+    }
+    QString lastSan() const
+    {
+        const auto &moves = controller->game().moves();
+        return moves.empty() ? QString() : QString::fromStdString(moves.back().san);
+    }
+
+    GameController *controller = nullptr;
+    BoardWidget *board = nullptr;
+
+    void setUpGame(const char *fen = Position::StartFen)
+    {
+        Position p;
+        QVERIFY(p.setFen(fen));
+        controller->newGame(p);
+    }
+
+private slots:
+    void init()
+    {
+        controller = new GameController;
+        board = new BoardWidget;
+        board->setFixedSize(400, 400);
+        // Same wiring as MainWindow::refreshView, reduced to what the board needs.
+        connect(board, &BoardWidget::moveChosen, controller, &GameController::playHumanMove);
+        connect(controller, &GameController::viewChanged, board, [this] {
+            const Game &g = controller->game();
+            int ply = controller->viewPly();
+            board->setPosition(g.positionAt(ply));
+            board->setLastMove(ply ? g.moves()[ply - 1].move : Move());
+            board->setAllowedMoves(controller->humanMoves());
+        });
+        board->show();
+        setUpGame();
+    }
+    void cleanup()
+    {
+        delete board;
+        delete controller;
+    }
+
+    void clickClickMove()
+    {
+        click("e2");
+        QCOMPARE(controller->game().plyCount(), 0);
+        click("e4");
+        QCOMPARE(lastSan(), QString("e4"));
+    }
+
+    void dragMove()
+    {
+        drag("g1", "f3");
+        QCOMPARE(lastSan(), QString("Nf3"));
+    }
+
+    void illegalTargetsAreIgnored()
+    {
+        click("e2");
+        click("e5");  // not a legal target: deselects, no move
+        click("e4");  // nothing selected, so this does nothing either
+        QCOMPARE(controller->game().plyCount(), 0);
+        drag("d2", "d5");  // illegal drop: piece snaps back
+        QCOMPARE(controller->game().plyCount(), 0);
+        click("e7");  // black piece, white to move
+        click("e5");
+        QCOMPARE(controller->game().plyCount(), 0);
+    }
+
+    void reselectAnotherPiece()
+    {
+        click("e2");
+        click("g1");  // switch to the knight
+        click("f3");
+        QCOMPARE(lastSan(), QString("Nf3"));
+    }
+
+    void promotionPicker()
+    {
+        setUpGame("8/P6k/8/8/8/8/8/K7 w - - 0 1");
+        click("a7");
+        click("a8");
+        QCOMPARE(controller->game().plyCount(), 0);  // picker is open, nothing played yet
+        shot("promotion", board);
+        click("a7");  // second picker square (a8, a7, a6, a5) = knight
+        QCOMPARE(lastSan(), QString("a8=N"));
+    }
+
+    void promotionPickerCancel()
+    {
+        setUpGame("8/P6k/8/8/8/8/8/K7 w - - 0 1");
+        drag("a7", "a8");
+        click("h1");  // outside the picker: cancel
+        QCOMPARE(controller->game().plyCount(), 0);
+        drag("a7", "a8");
+        click("a8");  // queen
+        QCOMPARE(lastSan(), QString("a8=Q"));
+    }
+
+    void flippedBoard()
+    {
+        board->setFlipped(true);
+        // With the board flipped, the square under the a1 pixel position is h8.
+        click("d7");  // pixel position of d7 when not flipped = e2 when flipped
+        click("d5");  // = e4
+        QCOMPARE(lastSan(), QString("e4"));
+    }
+
+    void gameOverLocksBoard()
+    {
+        for (auto [a, b] : {std::pair{"f2", "f3"}, {"e7", "e5"}, {"g2", "g4"}, {"d8", "h4"}})
+            drag(a, b);
+        QVERIFY(controller->game().termination() == Termination::Checkmate);
+        QCOMPARE(controller->statusText(), QString("0-1  ·  Black wins by checkmate"));
+        QVERIFY(controller->humanMoves().empty());
+    }
+
+    void browsingIsReadOnly()
+    {
+        drag("e2", "e4");
+        drag("e7", "e5");
+        controller->setViewPly(1);
+        QVERIFY(controller->humanMoves().empty());
+        drag("g8", "f6");
+        QCOMPARE(controller->game().plyCount(), 2);
+        controller->setViewPly(2);
+        drag("g1", "f3");
+        QCOMPARE(lastSan(), QString("Nf3"));
+    }
+
+    void mainWindowScreenshot()
+    {
+        MainWindow w;
+        w.resize(1280, 860);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto *b = w.findChild<BoardWidget *>();
+        QVERIFY(b);
+        // Play a few moves through the real board, then select a piece, for the screenshot.
+        QRect r = b->rect();
+        int side = (qMin(r.width(), r.height()) / 8) * 8, sq = side / 8;
+        QPoint origin((r.width() - side) / 2, (r.height() - side) / 2);
+        auto at = [&](const char *name) {
+            Square s = parseSquare(name);
+            return origin + QPoint(fileOf(s) * sq + sq / 2, (7 - rankOf(s)) * sq + sq / 2);
+        };
+        auto press = [&](const char *name) {
+            send(QEvent::MouseButtonPress, at(name), Qt::LeftButton, b);
+            send(QEvent::MouseButtonRelease, at(name), Qt::NoButton, b);
+        };
+        for (const char *m : {"e2", "e4", "e7", "e5", "g1", "f3", "b8", "c6", "f1", "c4", "g8", "f6",
+                              "f3", "g5", "d7", "d5", "e4", "d5", "f6", "d5", "g5", "f7", "e8", "f7",
+                              "d1", "f3"})
+            press(m);
+        press("f7");  // Black is in check: select the king to show its legal squares
+        shot("mainwindow", &w);
+        auto *c = w.findChild<GameController *>();
+        QVERIFY(c);
+        QCOMPARE(c->game().plyCount(), 13);
+        QVERIFY(c->game().position().inCheck());
+    }
+};
+
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    theme::apply(app);
+    GuiTest t;
+    return QTest::qExec(&t, argc, argv);
+}
+
+#include "gui_test.moc"

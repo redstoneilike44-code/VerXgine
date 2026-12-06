@@ -1,4 +1,5 @@
-// Draws the board and pieces; scales with its size. Input handling comes in milestone 3.
+// Draws the board and lets the user pick moves by clicking or dragging.
+// It never decides legality itself: the owner passes in the moves allowed.
 #pragma once
 
 #include "chess/position.h"
@@ -6,6 +7,8 @@
 #include <QHash>
 #include <QPixmap>
 #include <QWidget>
+
+#include <vector>
 
 class QSvgRenderer;
 
@@ -17,6 +20,10 @@ public:
     void setPosition(const chess::Position &pos);
     const chess::Position &position() const { return pos_; }
 
+    // Moves the user may choose from; empty makes the board read-only.
+    void setAllowedMoves(const std::vector<chess::Move> &moves);
+    void setLastMove(const chess::Move &m);
+
     bool isFlipped() const { return flipped_; }
     void setFlipped(bool flipped);
     void flip() { setFlipped(!flipped_); }
@@ -25,17 +32,49 @@ public:
     bool hasHeightForWidth() const override { return true; }
     int heightForWidth(int w) const override { return w; }
 
+signals:
+    void moveChosen(const chess::Move &m);
+
 protected:
     void paintEvent(QPaintEvent *) override;
     void resizeEvent(QResizeEvent *) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
+    void mouseReleaseEvent(QMouseEvent *e) override;
 
 private:
     QRect boardRect() const;
     QRect squareRect(chess::Square s) const;
+    chess::Square squareAt(const QPoint &p) const;
     const QPixmap &piecePixmap(chess::Piece p, int size);
 
+    bool canSelect(chess::Square s) const;
+    bool isTarget(chess::Square from, chess::Square to) const;
+    void tryMove(chess::Square from, chess::Square to);
+    void clearSelection();
+
+    // Promotion picker: four squares stacked from the promotion square toward the center.
+    QRect promotionRect(int index) const;
+    void paintPromotionPicker(QPainter &p, int sq);
+    static constexpr chess::PieceType PromotionOrder[4] = {chess::Queen, chess::Knight, chess::Rook,
+                                                           chess::Bishop};
+
     chess::Position pos_;
+    std::vector<chess::Move> allowed_;
+    chess::Move lastMove_;
     bool flipped_ = false;
+
+    chess::Square selected_ = chess::NoSquare;
+    bool wasSelectedOnPress_ = false;
+    chess::Square pressSquare_ = chess::NoSquare;
+    QPoint pressPos_;
+    QPoint dragPos_;
+    bool dragging_ = false;
+    chess::Square hover_ = chess::NoSquare;
+
+    bool promoting_ = false;
+    chess::Move promotionMove_;  // from/to of the pending promotion
+
     QHash<int, QSvgRenderer *> renderers_;
     // Rasterizing SVG on every paint is slow; cache one pixmap per piece at the current size.
     QHash<int, QPixmap> pixmapCache_;

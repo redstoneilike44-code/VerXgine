@@ -1,6 +1,8 @@
 #include "ui/boardwidget.h"
 #include "ui/theme.h"
 
+#include <QApplication>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QSvgRenderer>
 
@@ -14,6 +16,26 @@ QString pieceResource(Piece p)
     return QStringLiteral(":/resources/pieces/%1%2.svg")
         .arg(colorOf(p) == White ? 'w' : 'b')
         .arg(QChar(names[typeOf(p)]));
+}
+
+QColor withAlpha(QColor c, int alpha)
+{
+    c.setAlpha(alpha);
+    return c;
+}
+
+// A bright frame with a thin black edge: bright colors alone vanish on the
+// light grey squares, the black edge keeps them visible on every square.
+void drawFrame(QPainter &p, const QRect &r, const QColor &color, int width)
+{
+    p.save();
+    p.setBrush(Qt::NoBrush);
+    QRectF outer = QRectF(r).adjusted(width / 2.0, width / 2.0, -width / 2.0, -width / 2.0);
+    p.setPen(QPen(color, width));
+    p.drawRect(outer);
+    p.setPen(QPen(Qt::black, 1));
+    p.drawRect(QRectF(r).adjusted(width + 0.5, width + 0.5, -width - 0.5, -width - 0.5));
+    p.restore();
 }
 
 } // namespace
@@ -32,6 +54,24 @@ BoardWidget::BoardWidget(QWidget *parent) : QWidget(parent)
 void BoardWidget::setPosition(const Position &pos)
 {
     pos_ = pos;
+    clearSelection();
+    promoting_ = false;
+    update();
+}
+
+void BoardWidget::setAllowedMoves(const std::vector<Move> &moves)
+{
+    allowed_ = moves;
+    if (selected_ != NoSquare && !canSelect(selected_))
+        clearSelection();
+    if (allowed_.empty())
+        promoting_ = false;
+    update();
+}
+
+void BoardWidget::setLastMove(const Move &m)
+{
+    lastMove_ = m;
     update();
 }
 
@@ -57,6 +97,18 @@ QRect BoardWidget::squareRect(Square s) const
     return QRect(b.left() + col * sq, b.top() + row * sq, sq, sq);
 }
 
+Square BoardWidget::squareAt(const QPoint &p) const
+{
+    QRect b = boardRect();
+    if (!b.contains(p) || b.width() < 8)
+        return NoSquare;
+    int sq = b.width() / 8;
+    int col = (p.x() - b.left()) / sq, row = (p.y() - b.top()) / sq;
+    if (col > 7 || row > 7)
+        return NoSquare;
+    return flipped_ ? makeSquare(7 - col, row) : makeSquare(col, 7 - row);
+}
+
 const QPixmap &BoardWidget::piecePixmap(Piece p, int size)
 {
     qreal dpr = devicePixelRatioF();
@@ -78,6 +130,130 @@ const QPixmap &BoardWidget::piecePixmap(Piece p, int size)
     return *it;
 }
 
+bool BoardWidget::canSelect(Square s) const
+{
+    for (const Move &m : allowed_)
+        if (m.from == s)
+            return true;
+    return false;
+}
+
+bool BoardWidget::isTarget(Square from, Square to) const
+{
+    for (const Move &m : allowed_)
+        if (m.from == from && m.to == to)
+            return true;
+    return false;
+}
+
+void BoardWidget::clearSelection()
+{
+    selected_ = NoSquare;
+    pressSquare_ = NoSquare;
+    dragging_ = false;
+    hover_ = NoSquare;
+}
+
+void BoardWidget::tryMove(Square from, Square to)
+{
+    std::vector<Move> matches;
+    for (const Move &m : allowed_)
+        if (m.from == from && m.to == to)
+            matches.push_back(m);
+    clearSelection();
+    if (matches.size() == 1) {
+        emit moveChosen(matches.front());
+    } else if (matches.size() > 1) {
+        // Several moves share from/to only for promotions: let the user pick the piece.
+        promoting_ = true;
+        promotionMove_ = {from, to, NoType};
+    }
+    update();
+}
+
+QRect BoardWidget::promotionRect(int index) const
+{
+    // Stack toward the middle of the board, whichever way it is flipped.
+    QRect first = squareRect(promotionMove_.to);
+    int sq = first.height();
+    bool goesDown = first.center().y() < boardRect().center().y();
+    return first.translated(0, (goesDown ? 1 : -1) * index * sq);
+}
+
+void BoardWidget::mousePressEvent(QMouseEvent *e)
+{
+    if (e->button() != Qt::LeftButton) {
+        clearSelection();
+        promoting_ = false;
+        update();
+        return;
+    }
+    const QPoint pos = e->position().toPoint();
+
+    if (promoting_) {
+        promoting_ = false;
+        for (int i = 0; i < 4; ++i)
+            if (promotionRect(i).contains(pos)) {
+                Move m = promotionMove_;
+                m.promotion = PromotionOrder[i];
+                emit moveChosen(m);
+                break;
+            }
+        update();  // a click outside the picker cancels the promotion
+        return;
+    }
+
+    Square s = squareAt(pos);
+    if (selected_ != NoSquare && s != NoSquare && isTarget(selected_, s)) {
+        tryMove(selected_, s);
+        return;
+    }
+    if (s != NoSquare && canSelect(s)) {
+        wasSelectedOnPress_ = selected_ == s;
+        selected_ = s;
+        pressSquare_ = s;
+        pressPos_ = pos;
+        dragPos_ = pos;
+    } else {
+        clearSelection();
+    }
+    update();
+}
+
+void BoardWidget::mouseMoveEvent(QMouseEvent *e)
+{
+    if (pressSquare_ == NoSquare || !(e->buttons() & Qt::LeftButton))
+        return;
+    dragPos_ = e->position().toPoint();
+    if (!dragging_ && (dragPos_ - pressPos_).manhattanLength() >= QApplication::startDragDistance())
+        dragging_ = true;
+    if (dragging_) {
+        hover_ = squareAt(dragPos_);
+        update();
+    }
+}
+
+void BoardWidget::mouseReleaseEvent(QMouseEvent *e)
+{
+    if (e->button() != Qt::LeftButton || pressSquare_ == NoSquare)
+        return;
+    const Square from = pressSquare_;
+    pressSquare_ = NoSquare;
+    hover_ = NoSquare;
+
+    if (dragging_) {
+        dragging_ = false;
+        Square to = squareAt(e->position().toPoint());
+        if (to != NoSquare && isTarget(from, to))
+            tryMove(from, to);
+        else if (to != from)
+            clearSelection();  // dropped somewhere illegal: the piece snaps back
+    } else if (wasSelectedOnPress_) {
+        clearSelection();  // clicking the selected piece again deselects it
+    }
+    update();
+}
+
 void BoardWidget::resizeEvent(QResizeEvent *)
 {
     update();
@@ -96,25 +272,94 @@ void BoardWidget::paintEvent(QPaintEvent *)
     coordFont.setBold(true);
     painter.setFont(coordFont);
 
+    const int frame = qMax(3, sq / 14);
+    Square checkSquare = pos_.inCheck() ? pos_.kingSquare(pos_.sideToMove()) : NoSquare;
+
+    // Squares, highlights and coordinates.
     for (Square s = 0; s < 64; ++s) {
         QRect r = squareRect(s);
         bool light = (fileOf(s) + rankOf(s)) % 2 == 1;
         painter.fillRect(r, light ? theme::LightSquare : theme::DarkSquare);
 
+        if (!lastMove_.isNull() && (s == lastMove_.from || s == lastMove_.to)) {
+            painter.fillRect(r, withAlpha(theme::Cyan, 90));
+            drawFrame(painter, r, theme::Cyan, frame);
+        }
+        if (s == selected_) {
+            painter.fillRect(r, withAlpha(theme::Orange, 110));
+        }
+        // Check is drawn over the selection tint: the red must win even on a selected king.
+        if (s == checkSquare) {
+            QRadialGradient g(QRectF(r).center(), sq * 0.6);
+            g.setColorAt(0.0, theme::Red);
+            g.setColorAt(0.55, withAlpha(theme::Red, 200));
+            g.setColorAt(1.0, withAlpha(theme::Red, 0));
+            painter.fillRect(r, g);
+        }
+        if (s == selected_)
+            drawFrame(painter, r, theme::Orange, frame);
+        if (dragging_ && s == hover_ && isTarget(selected_, s))
+            drawFrame(painter, r, theme::Cyan, frame);
+
         // Coordinates sit inside the edge squares in the opposite square color, so they never clash.
-        painter.setPen(light ? theme::DarkSquare : theme::LightSquare);
+        painter.setPen(light ? theme::DarkSquare.darker(130) : theme::LightSquare);
         int pad = qMax(2, sq / 20);
-        bool bottomRow = rankOf(s) == (flipped_ ? 7 : 0);
-        bool leftCol = fileOf(s) == (flipped_ ? 7 : 0);
-        if (bottomRow)
+        if (rankOf(s) == (flipped_ ? 7 : 0))
             painter.drawText(r.adjusted(pad, pad, -pad, -pad), Qt::AlignRight | Qt::AlignBottom,
                              QString(QChar('a' + fileOf(s))));
-        if (leftCol)
+        if (fileOf(s) == (flipped_ ? 7 : 0))
             painter.drawText(r.adjusted(pad, pad, -pad, -pad), Qt::AlignLeft | Qt::AlignTop,
                              QString(QChar('1' + rankOf(s))));
+    }
 
+    // Pieces; the dragged one is drawn last, under the cursor.
+    for (Square s = 0; s < 64; ++s) {
         Piece p = pos_.at(s);
-        if (p != NoPiece)
-            painter.drawPixmap(r.topLeft(), piecePixmap(p, sq));
+        if (p == NoPiece || (dragging_ && s == selected_))
+            continue;
+        painter.drawPixmap(squareRect(s).topLeft(), piecePixmap(p, sq));
+    }
+
+    // Legal move markers: a dot on empty squares, a ring around capturable pieces.
+    if (selected_ != NoSquare) {
+        for (const Move &m : allowed_) {
+            // The four promotion moves share one square: draw its marker once.
+            if (m.from != selected_ || (m.promotion != NoType && m.promotion != Queen))
+                continue;
+            QRectF r = squareRect(m.to);
+            painter.setPen(QPen(Qt::black, qMax(1.5, sq / 40.0)));
+            if (pos_.at(m.to) == NoPiece) {
+                painter.setBrush(theme::Cyan);
+                qreal rad = sq * 0.16;
+                painter.drawEllipse(r.center(), rad, rad);
+            } else {
+                painter.setBrush(Qt::NoBrush);
+                painter.setPen(QPen(theme::Cyan, sq * 0.08));
+                qreal rad = sq * 0.44;
+                painter.drawEllipse(r.center(), rad, rad);
+                painter.setPen(QPen(Qt::black, 1.5));
+                painter.drawEllipse(r.center(), rad - sq * 0.04, rad - sq * 0.04);
+            }
+        }
+        painter.setBrush(Qt::NoBrush);
+    }
+
+    if (dragging_ && selected_ != NoSquare && pos_.at(selected_) != NoPiece)
+        painter.drawPixmap(dragPos_ - QPoint(sq / 2, sq / 2), piecePixmap(pos_.at(selected_), sq));
+
+    if (promoting_)
+        paintPromotionPicker(painter, sq);
+}
+
+void BoardWidget::paintPromotionPicker(QPainter &painter, int sq)
+{
+    // Light dimming only: heavier dimming makes white pieces look black.
+    painter.fillRect(boardRect(), QColor(0, 0, 0, 70));
+    const Color side = colorOf(pos_.at(promotionMove_.from));
+    for (int i = 0; i < 4; ++i) {
+        QRect r = promotionRect(i);
+        painter.fillRect(r, theme::LightSquare);
+        drawFrame(painter, r, theme::Orange, qMax(2, sq / 20));
+        painter.drawPixmap(r.topLeft(), piecePixmap(makePiece(side, PromotionOrder[i]), sq));
     }
 }

@@ -4,9 +4,10 @@
 #include <QMainWindow>
 
 class BoardWidget;
+class GameController;
+class MoveListWidget;
 class QDockWidget;
 class QLabel;
-class QListWidget;
 class QPlainTextEdit;
 
 class MainWindow : public QMainWindow {
@@ -17,13 +18,19 @@ public:
 private:
     void createMenus();
     QWidget *createSidePanel();
+    QWidget *createNavigationBar();
     void showAbout();
 
+    void onMovesChanged();
+    void refreshView();
+
+    GameController *controller_ = nullptr;
     BoardWidget *board_ = nullptr;
     QWidget *sidePanel_ = nullptr;
     QLabel *whiteClock_ = nullptr;
     QLabel *blackClock_ = nullptr;
-    QListWidget *moveList_ = nullptr;
+    QLabel *statusLabel_ = nullptr;
+    MoveListWidget *moveList_ = nullptr;
     QPlainTextEdit *engineOutput_ = nullptr;
     QDockWidget *debugDock_ = nullptr;
     QPlainTextEdit *debugLog_ = nullptr;

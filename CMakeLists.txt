@@ -8,7 +8,7 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Svg)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Svg Test)
 qt_standard_project_setup()
 
 # The rules module has no Qt dependency, so the perft test and the GUI share it.
@@ -22,13 +22,15 @@ add_library(verxgine_chess STATIC
 target_include_directories(verxgine_chess PUBLIC src)
 target_compile_options(verxgine_chess PRIVATE -Wall -Wextra)
 
-qt_add_executable(verxgine
-    src/main.cpp
+# Everything except main(), so the GUI test can drive the real widgets.
+qt_add_library(verxgine_ui STATIC
+    src/game/gamecontroller.h src/game/gamecontroller.cpp
     src/ui/theme.h src/ui/theme.cpp
     src/ui/boardwidget.h src/ui/boardwidget.cpp
+    src/ui/movelistwidget.h src/ui/movelistwidget.cpp
     src/ui/mainwindow.h src/ui/mainwindow.cpp
 )
-qt_add_resources(verxgine "assets"
+qt_add_resources(verxgine_ui "assets"
     PREFIX "/"
     FILES
         verxgine_logo.png
@@ -37,9 +39,13 @@ qt_add_resources(verxgine "assets"
         resources/pieces/bK.svg resources/pieces/bQ.svg resources/pieces/bR.svg
         resources/pieces/bB.svg resources/pieces/bN.svg resources/pieces/bP.svg
 )
-target_link_libraries(verxgine PRIVATE verxgine_chess Qt6::Widgets Qt6::Svg)
+target_link_libraries(verxgine_ui PUBLIC verxgine_chess Qt6::Widgets Qt6::Svg)
+target_compile_options(verxgine_ui PRIVATE -Wall -Wextra)
+target_compile_definitions(verxgine_ui PUBLIC PROJECT_VERSION="${PROJECT_VERSION}")
+
+qt_add_executable(verxgine src/main.cpp)
+target_link_libraries(verxgine PRIVATE verxgine_ui)
 target_compile_options(verxgine PRIVATE -Wall -Wextra)
-target_compile_definitions(verxgine PRIVATE PROJECT_VERSION="${PROJECT_VERSION}")
 
 # Rules tests (perft, SAN, FEN, game end, PGN): run with ./build/verxgine_tests or ctest.
 enable_testing()
@@ -47,3 +53,8 @@ add_executable(verxgine_tests tests/rules_test.cpp)
 target_link_libraries(verxgine_tests PRIVATE verxgine_chess)
 target_compile_options(verxgine_tests PRIVATE -Wall -Wextra)
 add_test(NAME rules COMMAND verxgine_tests)
+
+# GUI tests: clicks and drags on the real board widget (runs offscreen).
+qt_add_executable(verxgine_guitest tests/gui_test.cpp)
+target_link_libraries(verxgine_guitest PRIVATE verxgine_ui Qt6::Test)
+add_test(NAME gui COMMAND verxgine_guitest -platform offscreen)
