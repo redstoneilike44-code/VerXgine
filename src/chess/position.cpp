@@ -41,6 +41,35 @@ Piece charToPiece(char c)
     }
 }
 
+std::string Move::uci() const
+{
+    if (isNull())
+        return "0000";
+    std::string s = squareName(from) + squareName(to);
+    if (promotion != NoType)
+        s += "?pnbrqk"[promotion];
+    return s;
+}
+
+Move Move::fromUci(const std::string &s)
+{
+    if (s.size() < 4 || s.size() > 5)
+        return {};
+    Move m{parseSquare(s.substr(0, 2)), parseSquare(s.substr(2, 2)), NoType};
+    if (m.from == NoSquare || m.to == NoSquare)
+        return {};
+    if (s.size() == 5) {
+        switch (s[4]) {
+        case 'q': case 'Q': m.promotion = Queen; break;
+        case 'r': case 'R': m.promotion = Rook; break;
+        case 'b': case 'B': m.promotion = Bishop; break;
+        case 'n': case 'N': m.promotion = Knight; break;
+        default: return {};
+        }
+    }
+    return m;
+}
+
 const char *const Position::StartFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 Position::Position()

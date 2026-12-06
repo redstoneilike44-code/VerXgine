@@ -14,7 +14,10 @@ qt_standard_project_setup()
 # The rules module has no Qt dependency, so the perft test and the GUI share it.
 add_library(verxgine_chess STATIC
     src/chess/types.h
-    src/chess/position.h src/chess/position.cpp
+    src/chess/position.h src/chess/position.cpp src/chess/movegen.cpp
+    src/chess/san.h src/chess/san.cpp
+    src/chess/game.h src/chess/game.cpp
+    src/chess/pgn.h src/chess/pgn.cpp
 )
 target_include_directories(verxgine_chess PUBLIC src)
 target_compile_options(verxgine_chess PRIVATE -Wall -Wextra)
@@ -37,3 +40,10 @@ qt_add_resources(verxgine "assets"
 target_link_libraries(verxgine PRIVATE verxgine_chess Qt6::Widgets Qt6::Svg)
 target_compile_options(verxgine PRIVATE -Wall -Wextra)
 target_compile_definitions(verxgine PRIVATE PROJECT_VERSION="${PROJECT_VERSION}")
+
+# Rules tests (perft, SAN, FEN, game end, PGN): run with ./build/verxgine_tests or ctest.
+enable_testing()
+add_executable(verxgine_tests tests/rules_test.cpp)
+target_link_libraries(verxgine_tests PRIVATE verxgine_chess)
+target_compile_options(verxgine_tests PRIVATE -Wall -Wextra)
+add_test(NAME rules COMMAND verxgine_tests)

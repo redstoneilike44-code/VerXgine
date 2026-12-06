@@ -17,10 +17,17 @@ cmake -B build && cmake --build build -j16
 ./build/verxgine
 ```
 
+## Tests
+
+```sh
+./build/verxgine_tests                 # perft, SAN, FEN, game-end rules, PGN
+./build/verxgine_tests divide 3 "<fen>" # per-move perft counts, for debugging
+```
+
 ## Roadmap
 
 1. Window, logo, dark theme, board with start position ✔
-2. Rules module + perft tests
+2. Rules module + perft tests ✔
 3. You vs You with click and drag moves
 4. UCI engines, You vs Engine
 5. Engine vs Engine, clocks, eval bar, engine output, debug panel
@@ -35,7 +42,7 @@ cmake -B build && cmake --build build -j16
 | `src/chess/` | Rules module (board, FEN, move generation, SAN, PGN). No Qt. |
 | `src/ui/` | Board widget, main window, theme, dialogs |
 | `resources/pieces/` | Piece SVGs (cburnett set, see its `LICENSE`) |
-| `tests/` | Perft test executable |
+| `tests/` | Rules tests (`verxgine_tests`) |
 
 ## License
 
