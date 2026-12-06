@@ -410,6 +410,194 @@ private slots:
         QVERIFY(!text.contains('{'));
     }
 
+    static GameSetup anarchyFrom(const char *fen)
+    {
+        GameSetup s;
+        s.start.setFen(fen);
+        s.anarchy = true;
+        return s;
+    }
+
+    void anarchyHumanIllegalMoves()
+    {
+        GameController c;
+        c.newGame(anarchyFrom(Position::StartFen));
+        QVERIFY(c.humanCanMoveFreely());
+        QVERIFY(c.playHumanMove(Move::fromUci("b1h7")));  // knight flies across, takes a pawn
+        QVERIFY(!c.game().moves().back().legal);
+        QCOMPARE(QString::fromStdString(c.game().moves().back().san), QString("Nb1xh7"));
+        QVERIFY(c.playHumanMove(Move::fromUci("e7e5")));   // a legal reply stays legal
+        QVERIFY(c.game().moves().back().legal);
+        QVERIFY(!c.playHumanMove(Move::fromUci("e5e4")));  // not White's piece
+        QVERIFY(!c.playHumanMove(Move::fromUci("c3c4")));  // empty square
+        QVERIFY(!c.playHumanMove(Move::fromUci("a2a2")));  // going nowhere
+        QVERIFY(c.statusText().startsWith("Anarchy"));
+
+        // Without anarchy the same knight jump is refused.
+        GameController normal;
+        normal.newGame();
+        QVERIFY(!normal.playHumanMove(Move::fromUci("b1h7")));
+    }
+
+    void anarchyPawnBecomesQueen()
+    {
+        GameController c;
+        c.newGame(anarchyFrom("4k3/8/8/8/8/8/P7/4K3 w - - 0 1"));
+        QVERIFY(c.playHumanMove(Move::fromUci("a2a8")));
+        QCOMPARE(c.game().position().at(parseSquare("a8")), WQueen);
+    }
+
+    void anarchyRefereeCapturesHangingKing()
+    {
+        // White's king is in check from the queen on d2; White ignores it.
+        GameController c;
+        c.newGame(anarchyFrom("4k3/8/8/8/8/8/3q4/R3K3 w - - 0 1"));
+        QVERIFY(c.playHumanMove(Move::fromUci("a1a7")));
+        QVERIFY(c.game().isOver());
+        QVERIFY(c.game().termination() == Termination::KingCaptured);
+        QVERIFY(c.game().result() == Result::BlackWins);
+        QCOMPARE(c.game().plyCount(), 2);
+        QVERIFY(c.isRefereeMove(2));
+        QCOMPARE(c.game().moves().back().move.uci(), std::string("d2e1"));
+        QVERIFY(c.pgnText().contains("{referee captures the hanging king}"));
+        QVERIFY(c.pgnText().contains("[Variant \"VerXgine anarchy\"]"));
+    }
+
+    void anarchyRefereeActsBeforeTheEngine()
+    {
+        // The engine would crash when asked to move; the referee must end the game first.
+        GameController c;
+        GameSetup s = anarchyFrom("4k3/8/8/8/8/8/3q4/R3K3 w - - 0 1");
+        s.engines[Black] = fakeEngine("Fragile", "exit 3");
+        s.timeControl = TimeControl::moveTime(100);
+        c.newGame(s);
+        QTRY_VERIFY_WITH_TIMEOUT(!c.isStartingEngines(), 5000);
+        QVERIFY(c.playHumanMove(Move::fromUci("a1a7")));
+        QVERIFY(c.game().termination() == Termination::KingCaptured);
+        QTest::qWait(200);
+        QVERIFY(c.game().termination() == Termination::KingCaptured);  // not "engine error"
+    }
+
+    void anarchyNoKing()
+    {
+        GameController own;  // White takes its own king
+        own.newGame(anarchyFrom("4k3/8/8/8/8/8/8/3QK3 w - - 0 1"));
+        QVERIFY(own.playHumanMove(Move::fromUci("d1e1")));
+        QVERIFY(own.game().termination() == Termination::NoKing);
+        QVERIFY(own.game().result() == Result::BlackWins);
+
+        GameController direct;  // White's queen teleports onto the black king
+        direct.newGame(anarchyFrom("4k3/8/8/8/8/8/8/4K2Q w - - 0 1"));
+        QVERIFY(direct.playHumanMove(Move::fromUci("h1e8")));
+        QVERIFY(direct.game().termination() == Termination::KingCaptured);
+        QVERIFY(direct.game().result() == Result::WhiteWins);
+        QCOMPARE(direct.statusText(), QString("1-0  ·  White wins by king captured"));
+    }
+
+    void anarchyEngineIllegalMoveIsPlayed()
+    {
+        // After 1. e4 this engine "plays" e7-e4, a pawn jumping three squares onto e4.
+        GameController c;
+        QSignalSpy lines(&c, &GameController::engineLine);
+        GameSetup s = anarchyFrom(Position::StartFen);
+        s.engines[Black] = fakeEngine("Anarchist", "echo 'bestmove e7e4'");
+        s.timeControl = TimeControl::moveTime(100);
+        c.newGame(s);
+        QTRY_VERIFY_WITH_TIMEOUT(!c.isStartingEngines(), 5000);
+        QVERIFY(c.playHumanMove(Move::fromUci("e2e4")));
+        QTRY_COMPARE_WITH_TIMEOUT(c.game().plyCount(), 2, 5000);
+        QVERIFY(!c.game().isOver());
+        QVERIFY(!c.game().moves().back().legal);
+        QCOMPARE(QString::fromStdString(c.game().moves().back().san), QString("e7xe4"));
+        QVERIFY(c.humanCanMoveFreely());
+        // Engines only ever get FENs, never a move list.
+        QStringList positions;
+        for (const auto &args : lines)
+            if (args.at(2).toBool() && args.at(3).toString().startsWith("position"))
+                positions << args.at(3).toString();
+        QVERIFY(!positions.isEmpty());
+        for (const QString &p : positions)
+            QVERIFY2(p.startsWith("position fen ") && !p.contains(" moves"), qPrintable(p));
+        // After its own move the engine was told the new position too.
+        QVERIFY(positions.contains("position fen " + QString::fromStdString(c.game().position().fen())));
+    }
+
+    void anarchyUnplayableMoveLoses()
+    {
+        GameController c;
+        GameSetup s = anarchyFrom(Position::StartFen);
+        s.engines[Black] = fakeEngine("Ghost", "echo 'bestmove e5e4'");  // no piece on e5
+        s.timeControl = TimeControl::moveTime(100);
+        c.newGame(s);
+        QTRY_VERIFY_WITH_TIMEOUT(!c.isStartingEngines(), 5000);
+        QVERIFY(c.playHumanMove(Move::fromUci("d2d4")));
+        QTRY_VERIFY_WITH_TIMEOUT(c.game().isOver(), 5000);
+        QVERIFY(c.game().termination() == Termination::IllegalMove);
+        QVERIFY(c.game().result() == Result::WhiteWins);
+    }
+
+    void anarchyBlunderbussGame()
+    {
+        auto bb = installed("Blunderbuss");
+        if (!bb)
+            QSKIP("Blunderbuss not installed");
+        GameController c;
+        QSignalSpy lines(&c, &GameController::engineLine);
+        GameSetup s = anarchyFrom(Position::StartFen);
+        s.engines[White] = bb;
+        s.engines[Black] = bb;
+        s.timeControl = TimeControl::moveTime(30);
+        c.newGame(s);
+        QTRY_VERIFY_WITH_TIMEOUT(c.game().isOver() || c.game().plyCount() >= 60, 60000);
+        int illegal = 0;
+        for (const PlayedMove &pm : c.game().moves())
+            illegal += !pm.legal;
+        qInfo().noquote() << QStringLiteral("Blunderbuss vs Blunderbuss: %1 plies, %2 illegal, %3")
+                                 .arg(c.game().plyCount()).arg(illegal).arg(c.statusText());
+        bool override = false;
+        for (const auto &args : lines)
+            override |= args.at(2).toBool() && args.at(3).toString() == "setoption name IllegalEndsGame value true";
+        QVERIFY(override);
+        c.stopGame();
+    }
+
+    // Opt-in soak test (VERXGINE_ANARCHY_SOAK=games): real engines against
+    // Blunderbuss in anarchy. Nothing may end in "engine error": that would mean
+    // VerXgine handed an engine a position it cannot read.
+    void anarchySoak()
+    {
+        const int games = qEnvironmentVariableIntValue("VERXGINE_ANARCHY_SOAK");
+        if (games <= 0)
+            QSKIP("set VERXGINE_ANARCHY_SOAK=<games> to run");
+        auto bb = installed("Blunderbuss");
+        QList<EngineConfig> opponents;
+        for (const char *n : {"VerXhess", "Stockfish"})
+            if (auto e = installed(n))
+                opponents << *e;
+        if (!bb || opponents.isEmpty())
+            QSKIP("needs Blunderbuss and VerXhess or Stockfish");
+        for (int g = 0; g < games; ++g) {
+            GameController c;
+            QStringList problems;
+            connect(&c, &GameController::message, &c, [&](const QString &m) { problems << m; });
+            GameSetup s = anarchyFrom(Position::StartFen);
+            Color bbSide = g % 2 ? White : Black;
+            s.engines[bbSide] = bb;
+            s.engines[opposite(bbSide)] = opponents[(g / 2) % opponents.size()];
+            s.timeControl = TimeControl::moveTime(40);
+            c.newGame(s);
+            QTRY_VERIFY_WITH_TIMEOUT(c.game().isOver() || c.game().plyCount() >= 150, 120000);
+            int illegal = 0;
+            for (const PlayedMove &pm : c.game().moves())
+                illegal += !pm.legal;
+            qInfo().noquote() << QStringLiteral("game %1: %2 vs %3, %4 plies, %5 illegal: %6 %7")
+                                     .arg(g + 1).arg(c.playerName(White), c.playerName(Black))
+                                     .arg(c.game().plyCount()).arg(illegal).arg(c.statusText(), problems.join("; "));
+            QVERIFY2(c.game().termination() != Termination::EngineError, qPrintable(c.pgnText()));
+            c.stopGame();
+        }
+    }
+
     void stopGameAndNewGameDuringSearch()
     {
         auto sf = installed("Stockfish");

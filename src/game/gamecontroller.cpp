@@ -1,4 +1,5 @@
 #include "game/gamecontroller.h"
+#include "chess/san.h"
 
 #include <QRegularExpression>
 #include <QTimer>
@@ -79,6 +80,7 @@ void GameController::newGame(const GameSetup &setup)
     game_.reset(setup.start);
     moveInfo_.clear();
     moveTimes_.clear();
+    refereePlies_.clear();
     searchInfo_.reset();
     startTime_ = QDateTime::currentDateTime();
     viewPly_ = 0;
@@ -108,10 +110,15 @@ void GameController::newGame(const GameSetup &setup)
             connect(e, &UciEngine::ready, this, &GameController::onEngineReady);
             startingEngines_ = true;
         }
+        // Anarchy: engines that can play illegal moves should really send them
+        // (Blunderbuss only does with IllegalEndsGame on). Undeclared options are skipped.
+        QMap<QString, QString> overrides;
+        if (setup_.anarchy)
+            overrides.insert("IllegalEndsGame", "true");
         // Both engines may be the same program: each still gets its own process.
         for (UciEngine *e : engines_)
             if (e)
-                e->start();
+                e->start(overrides);
     }
 
     emit movesChanged();
@@ -151,26 +158,50 @@ void GameController::setViewPly(int ply)
     emit viewChanged();
 }
 
-std::vector<Move> GameController::humanMoves() const
+bool GameController::isHumanTurnNow() const
 {
     // Moving while browsing an old position would silently rewrite history, so it is not allowed.
-    if (!running_ || startingEngines_ || !isAtLatestPly() || game_.isOver()
-        || !setup_.isHuman(game_.position().sideToMove()))
+    return running_ && !startingEngines_ && isAtLatestPly() && !game_.isOver()
+           && setup_.isHuman(game_.position().sideToMove());
+}
+
+std::vector<Move> GameController::humanMoves() const
+{
+    if (!isHumanTurnNow())
         return {};
     return game_.position().legalMoves();
 }
 
+bool GameController::humanCanMoveFreely() const
+{
+    return setup_.anarchy && isHumanTurnNow();
+}
+
 bool GameController::playHumanMove(const Move &m)
 {
-    if (humanMoves().empty() || !game_.position().isLegal(m))
+    if (!isHumanTurnNow())
+        return false;
+    if (!game_.position().isLegal(m) && !(setup_.anarchy && isPlayableAnarchyMove(m)))
         return false;
     commitMove(m);
     return true;
 }
 
+bool GameController::isPlayableAnarchyMove(const Move &m) const
+{
+    if (m.from < 0 || m.from > 63 || m.to < 0 || m.to > 63 || m.from == m.to)
+        return false;
+    const Piece p = game_.position().at(m.from);
+    return p != NoPiece && colorOf(p) == game_.position().sideToMove();
+}
+
 void GameController::startTurn()
 {
     if (!running_)
+        return;
+    // The referee acts before anyone is asked to move: an engine facing a
+    // position where it could take the king may freeze or crash.
+    if (setup_.anarchy && runAnarchyReferee())
         return;
     moveTimer_.start();
     if (setup_.timeControl.hasClock()) {
@@ -184,8 +215,11 @@ void GameController::startTurn()
 
 QString GameController::positionCommand() const
 {
-    // Normal games send the move list, so engines see repetitions; anarchy mode
-    // (milestone 7) will send only the current FEN.
+    // Anarchy: only the current FEN. Engines replay a move list with their own
+    // rules, and cannot replay a move those rules forbid.
+    if (setup_.anarchy)
+        return "position fen " + QString::fromStdString(game_.position().fen());
+    // Normal games send the move list, so engines see repetitions.
     const std::string startFen = game_.startPosition().fen();
     QString cmd = startFen == Position::StartFen ? QStringLiteral("position startpos")
                                                  : "position fen " + QString::fromStdString(startFen);
@@ -231,8 +265,16 @@ void GameController::onBestMove(Color side, const QString &uci)
         return;
     watchdog_->stop();
     Move m = Move::fromUci(uci.toStdString());
-    if (m.isNull() || !game_.position().isLegal(m)) {
-        emit message(QStringLiteral("%1 played an illegal move: %2").arg(playerName(side), uci));
+    const bool legal = !m.isNull() && game_.position().isLegal(m);
+    if (!legal && setup_.anarchy && isPlayableAnarchyMove(m)) {
+        commitMove(m);  // anarchy: played as sent
+        return;
+    }
+    if (!legal) {
+        emit message(setup_.anarchy
+                         ? QStringLiteral("%1 sent a move that cannot be played even in anarchy: %2")
+                               .arg(playerName(side), uci)
+                         : QStringLiteral("%1 played an illegal move: %2").arg(playerName(side), uci));
         if (!stopClock())
             return;
         loseFor(side, Termination::IllegalMove);
@@ -269,19 +311,77 @@ void GameController::commitMove(const Move &m)
 {
     if (!stopClock())
         return;  // the move came too late
-    const bool byEngine = !setup_.isHuman(game_.position().sideToMove());
-    game_.play(m);
-    moveInfo_.push_back(byEngine ? searchInfo_ : std::nullopt);
-    moveTimes_.push_back(moveTimer_.isValid() ? moveTimer_.elapsed() : -1);
-    searchInfo_.reset();
-    viewPly_ = game_.plyCount();
-    emit movesChanged();
-    emit viewChanged();
+    appendMove(m, !setup_.isHuman(game_.position().sideToMove()));
+    if (setup_.anarchy) {
+        // Both engines always know the current position, as a FEN; the one to
+        // move gets it again with its "go".
+        const Color waiting = opposite(game_.position().sideToMove());
+        if (UciEngine *e = engines_[waiting]; e && e->state() == UciEngine::State::Idle)
+            e->sendRaw(positionCommand());
+        if (runAnarchyReferee())
+            return;
+    }
     if (game_.isOver()) {
         finish(game_.result(), game_.termination());
         return;
     }
     startTurn();
+}
+
+void GameController::appendMove(const Move &m, bool byEngine, bool referee)
+{
+    const Position &pos = game_.position();
+    const bool legal = pos.isLegal(m);
+    if (legal && !game_.isOver()) {
+        game_.play(m);
+    } else {
+        // Illegal (anarchy), or the referee's capture after the rules already
+        // called the game: Game::play() would refuse both.
+        Position next = pos;
+        if (legal)
+            next.makeMove(m);
+        else
+            next.makeAnarchyMove(m);
+        game_.playForced(m, legal ? toSan(pos, m) : anarchySan(pos, m), legal, next);
+    }
+    moveInfo_.push_back(byEngine ? searchInfo_ : std::nullopt);
+    moveTimes_.push_back(!referee && moveTimer_.isValid() ? moveTimer_.elapsed() : -1);
+    if (referee)
+        refereePlies_.insert(game_.plyCount());  // before the signals: the move list reads it
+    searchInfo_.reset();
+    viewPly_ = game_.plyCount();
+    emit movesChanged();
+    emit viewChanged();
+}
+
+bool GameController::runAnarchyReferee()
+{
+    if (!running_)
+        return false;
+    const Position &pos = game_.position();
+    const Color toMove = pos.sideToMove(), justMoved = opposite(toMove);
+    // A side without a king loses: it captured its own (or never had one).
+    if (pos.kingSquare(justMoved) == NoSquare) {
+        loseFor(justMoved, Termination::NoKing);
+        return true;
+    }
+    if (pos.kingSquare(toMove) == NoSquare) {
+        // The last move took the enemy king directly.
+        loseFor(toMove, game_.plyCount() > 0 ? Termination::KingCaptured : Termination::NoKing);
+        return true;
+    }
+    // The side that just moved left its king where it can be taken: take it.
+    const Square king = pos.kingSquare(justMoved);
+    const Square attacker = pos.cheapestAttacker(king, toMove);
+    if (attacker == NoSquare)
+        return false;
+    clockRunning_ = false;  // the referee's move costs nobody time
+    flagTimer_->stop();
+    appendMove(Move{attacker, king, NoType}, false, true);
+    emit message(QStringLiteral("Referee: %1 left its king hanging; %2 captures it.")
+                     .arg(playerName(justMoved), playerName(toMove)));
+    loseFor(justMoved, Termination::KingCaptured);
+    return true;
 }
 
 void GameController::checkFlag()
@@ -347,6 +447,8 @@ PgnGame GameController::toPgn() const
             pgn.setTag("MoveTime", tc.toString().toStdString());
     }
     pgn.setTag("PlyCount", std::to_string(game_.plyCount()));
+    if (setup_.anarchy)
+        pgn.setTag("Variant", "VerXgine anarchy");  // illegal moves inside: other programs cannot replay it
 
     for (int ply = 1; ply <= game_.plyCount(); ++ply) {
         std::string comment;
@@ -365,6 +467,8 @@ PgnGame GameController::toPgn() const
                 comment += ' ';
             comment += QString::number(ms / 1000.0, 'f', ms < 10000 ? 2 : 1).toStdString() + "s";
         }
+        if (isRefereeMove(ply))
+            comment = "referee captures the hanging king";
         pgn.comments.push_back(comment);
     }
     return pgn;
@@ -430,6 +534,8 @@ QString GameController::statusText() const
             return "Game stopped";
         Color side = game_.position().sideToMove();
         QString text = side == White ? "White to move" : "Black to move";
+        if (setup_.anarchy)
+            text = "Anarchy  ·  " + text;
         if (!setup_.isHuman(side))
             text += "  ·  " + playerName(side) + " is thinking";
         return text;

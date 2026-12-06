@@ -279,6 +279,45 @@ private slots:
         return path;
     }
 
+    void anarchyBoard()
+    {
+        GameSetup s;
+        s.anarchy = true;
+        controller->newGame(s);
+        board->setFreeMoves(controller->humanCanMoveFreely());
+        drag("b1", "h7");  // a knight flying across the board
+        QCOMPARE(lastSan(), QString("Nb1xh7"));
+        board->setFreeMoves(controller->humanCanMoveFreely());
+        click("e7");
+        click("e5");  // a legal move still works by clicking
+        QCOMPARE(lastSan(), QString("e5"));
+        board->setFreeMoves(controller->humanCanMoveFreely());
+        drag("a2", "a8");  // pawn to the last rank: a queen, no picker
+        QCOMPARE(lastSan(), QString("a2xa8=Q"));
+        board->flashMove(controller->game().moves().back().move);
+        QApplication::processEvents();
+        shot("anarchy_flash", board);
+    }
+
+    void anarchyWindow()
+    {
+        QTemporaryDir tmp;
+        MainWindow w(tmp.filePath("engines.json"));
+        w.resize(1280, 860);
+        w.show();
+        GameSetup s;
+        s.anarchy = true;
+        w.startGame(s, White);
+        GameController *c = w.controller();
+        for (const char *m : {"b1h7", "e7e5", "h7f8", "d8h4", "f2f3"})
+            QVERIFY(c->playHumanMove(Move::fromUci(m)));
+        // 1. Nb1xh7 e5 2. Nxf8 Qh4 3. f3: the f-pawn shielded the king from the queen,
+        // so moving it is illegal and leaves the king hanging. The referee takes it.
+        QVERIFY(c->game().termination() == Termination::KingCaptured);
+        QTest::qWait(100);
+        shot("anarchy_window", &w);
+    }
+
     void engineManager()
     {
         QTemporaryDir tmp;

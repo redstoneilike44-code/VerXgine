@@ -92,8 +92,9 @@ NewGameDialog::NewGameDialog(const QList<EngineConfig> &engines, QWidget *parent
     row(tcClock_, {clockMinutes_, clockIncrement_});
     v->addWidget(tcBox);
 
-    anarchy_ = new QCheckBox("Anarchy mode: illegal moves are played  (milestone 7)");
-    anarchy_->setEnabled(false);
+    anarchy_ = new QCheckBox("Anarchy mode: illegal moves are played, kings can be captured");
+    anarchy_->setToolTip("Engines and humans may play any move. A hanging king is captured by the referee,\n"
+                         "a side without a king loses, and a pawn on the first or last rank becomes a queen.");
     v->addWidget(anarchy_);
 
     hint_ = new QLabel;

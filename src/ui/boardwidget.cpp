@@ -5,6 +5,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QSvgRenderer>
+#include <QTimer>
 
 using namespace chess;
 
@@ -49,6 +50,29 @@ BoardWidget::BoardWidget(QWidget *parent) : QWidget(parent)
             Piece p = makePiece(c, t);
             renderers_.insert(p, new QSvgRenderer(pieceResource(p), this));
         }
+    flashTimer_ = new QTimer(this);
+    flashTimer_->setInterval(170);
+    connect(flashTimer_, &QTimer::timeout, this, [this] {
+        if (--flashTicks_ <= 0)
+            flashTimer_->stop();
+        update();
+    });
+}
+
+void BoardWidget::setFreeMoves(bool free)
+{
+    freeMoves_ = free;
+    if (selected_ != NoSquare && !canSelect(selected_))
+        clearSelection();
+    update();
+}
+
+void BoardWidget::flashMove(const Move &m)
+{
+    flashMove_ = m;
+    flashTicks_ = 7;  // red, off, red, off, red, off, red: about 1.2 s
+    flashTimer_->start();
+    update();
 }
 
 void BoardWidget::setPosition(const Position &pos)
@@ -132,6 +156,10 @@ const QPixmap &BoardWidget::piecePixmap(Piece p, int size)
 
 bool BoardWidget::canSelect(Square s) const
 {
+    if (freeMoves_) {
+        Piece p = pos_.at(s);
+        return p != NoPiece && colorOf(p) == pos_.sideToMove();
+    }
     for (const Move &m : allowed_)
         if (m.from == s)
             return true;
@@ -140,6 +168,8 @@ bool BoardWidget::canSelect(Square s) const
 
 bool BoardWidget::isTarget(Square from, Square to) const
 {
+    if (freeMoves_)
+        return from != to && canSelect(from);
     for (const Move &m : allowed_)
         if (m.from == from && m.to == to)
             return true;
@@ -161,7 +191,9 @@ void BoardWidget::tryMove(Square from, Square to)
         if (m.from == from && m.to == to)
             matches.push_back(m);
     clearSelection();
-    if (matches.size() == 1) {
+    if (matches.empty() && freeMoves_) {
+        emit moveChosen(Move{from, to, NoType});  // anarchy: whatever the rules say
+    } else if (matches.size() == 1) {
         emit moveChosen(matches.front());
     } else if (matches.size() > 1) {
         // Several moves share from/to only for promotions: let the user pick the piece.
@@ -296,8 +328,17 @@ void BoardWidget::paintEvent(QPaintEvent *)
         }
         if (s == selected_)
             drawFrame(painter, r, theme::Orange, frame);
-        if (dragging_ && s == hover_ && isTarget(selected_, s))
-            drawFrame(painter, r, theme::Cyan, frame);
+        if (dragging_ && s == hover_ && isTarget(selected_, s)) {
+            // In anarchy mode a drop target outside the rules is framed red: allowed, but illegal.
+            bool legal = false;
+            for (const Move &m : allowed_)
+                legal |= m.from == selected_ && m.to == s;
+            drawFrame(painter, r, legal ? theme::Cyan : theme::Red, frame);
+        }
+        if (flashTicks_ % 2 == 1 && !flashMove_.isNull() && (s == flashMove_.from || s == flashMove_.to)) {
+            painter.fillRect(r, withAlpha(theme::Red, 150));
+            drawFrame(painter, r, theme::Red, frame);
+        }
 
         // Coordinates sit inside the edge squares in the opposite square color, so they never clash.
         painter.setPen(light ? theme::DarkSquare.darker(130) : theme::LightSquare);

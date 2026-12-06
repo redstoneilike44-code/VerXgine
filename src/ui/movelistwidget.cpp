@@ -37,7 +37,7 @@ MoveListWidget::MoveListWidget(QWidget *parent) : QTableWidget(0, 2, parent)
     });
 }
 
-void MoveListWidget::setGame(const Game &game)
+void MoveListWidget::setGame(const Game &game, const std::vector<bool> &refereeMoves)
 {
     updating_ = true;
     const Position &start = game.startPosition();
@@ -59,13 +59,16 @@ void MoveListWidget::setGame(const Game &game)
                 const PlayedMove &pm = game.moves()[index];
                 it->setText(QString::fromStdString(pm.san));
                 it->setData(PlyRole, index + 1);
-                if (!pm.legal) {
-                    // Anarchy moves: bright red, bold, impossible to miss.
-                    it->setForeground(theme::Red);
+                const bool referee = index < int(refereeMoves.size()) && refereeMoves[index];
+                if (!pm.legal || referee) {
+                    // Anarchy moves: bright red (referee captures: orange), bold, impossible to miss.
+                    it->setForeground(referee ? theme::Orange : theme::Red);
                     QFont f = font();
                     f.setBold(true);
                     it->setFont(f);
-                    it->setToolTip("Illegal move");
+                    it->setToolTip(referee ? "Referee: the hanging king is captured" : "Illegal move");
+                    if (referee)
+                        it->setText(it->text() + "  (K)");
                 }
             } else {
                 it->setText(index < 0 ? "…" : "");

@@ -285,7 +285,15 @@ void MainWindow::createMenus()
 
 void MainWindow::onMovesChanged()
 {
-    moveList_->setGame(controller_->game());
+    const Game &game = controller_->game();
+    std::vector<bool> referee(game.plyCount());
+    for (int ply = 1; ply <= game.plyCount(); ++ply)
+        referee[ply - 1] = controller_->isRefereeMove(ply);
+    moveList_->setGame(game, referee);
+    // Illegal and referee moves blink red on the board.
+    const int n = game.plyCount();
+    if (n > 0 && (!game.moves()[n - 1].legal || controller_->isRefereeMove(n)))
+        board_->flashMove(game.moves()[n - 1].move);
 }
 
 void MainWindow::refreshView()
@@ -297,6 +305,7 @@ void MainWindow::refreshView()
     board_->setPosition(pos);
     board_->setLastMove(ply > 0 ? game.moves()[ply - 1].move : Move());
     board_->setAllowedMoves(controller_->humanMoves());
+    board_->setFreeMoves(controller_->humanCanMoveFreely());
     moveList_->setCurrentPly(ply);
     evalBar_->setEvaluation(evaluationAt(ply));
 

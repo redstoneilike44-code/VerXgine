@@ -10,7 +10,8 @@ class MoveListWidget : public QTableWidget {
 public:
     explicit MoveListWidget(QWidget *parent = nullptr);
 
-    void setGame(const chess::Game &game);
+    // `refereeMoves` (optional, per ply): moves the anarchy referee played.
+    void setGame(const chess::Game &game, const std::vector<bool> &refereeMoves = {});
     void setCurrentPly(int ply);  // 0 = start position, nothing highlighted
 
 signals:

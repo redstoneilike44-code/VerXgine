@@ -71,6 +71,24 @@ std::string toSan(const Position &pos, const Move &m)
     return san;
 }
 
+std::string anarchySan(const Position &pos, const Move &m)
+{
+    const Piece p = pos.at(m.from);
+    std::string san;
+    if (typeOf(p) != Pawn)
+        san += "?PNBRQK"[typeOf(p)];
+    san += squareName(m.from);
+    san += pos.at(m.to) != NoPiece ? 'x' : '-';
+    san += squareName(m.to);
+    Position next = pos;
+    next.makeAnarchyMove(m);
+    if (typeOf(p) == Pawn && typeOf(next.at(m.to)) != Pawn)
+        san += std::string("=") + "?PNBRQK"[typeOf(next.at(m.to))];
+    if (next.inCheck())
+        san += '+';
+    return san;
+}
+
 Move parseSan(const Position &pos, const std::string &san)
 {
     const std::string wanted = normalize(san);

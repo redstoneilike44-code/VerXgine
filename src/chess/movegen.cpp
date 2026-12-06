@@ -2,6 +2,7 @@
 // far from the fastest approach, but easy to read and plenty fast for a GUI.
 #include "chess/position.h"
 
+#include <algorithm>
 #include <cstdlib>
 
 namespace chess {
@@ -281,6 +282,66 @@ Position Position::after(const Move &m) const
     Position next = *this;
     next.makeMove(m);
     return next;
+}
+
+void Position::makeAnarchyMove(const Move &m)
+{
+    const Piece p = board_[m.from];
+    const bool capture = board_[m.to] != NoPiece;
+    Piece placed = p;
+    if (typeOf(p) == Pawn && (rankOf(m.to) == 0 || rankOf(m.to) == 7)) {
+        PieceType t = m.promotion;
+        if (t != Knight && t != Bishop && t != Rook && t != Queen)
+            t = Queen;
+        placed = makePiece(colorOf(p), t);
+    }
+    board_[m.to] = placed;
+    board_[m.from] = NoPiece;
+    castling_ &= rightsKeptAfterTouching(m.from) & rightsKeptAfterTouching(m.to);
+    ep_ = NoSquare;
+    halfmove_ = (typeOf(p) == Pawn || capture) ? 0 : halfmove_ + 1;
+    if (side_ == Black)
+        ++fullmove_;
+    side_ = opposite(side_);
+}
+
+bool Position::attacksFrom(Square from, Square target) const
+{
+    const Piece p = board_[from];
+    if (p == NoPiece || from == target)
+        return false;
+    const int df = fileOf(target) - fileOf(from), dr = rankOf(target) - rankOf(from);
+    const int adf = std::abs(df), adr = std::abs(dr);
+    bool straight = false, diagonal = false;
+    switch (typeOf(p)) {
+    case Pawn:
+        return adf == 1 && dr == (colorOf(p) == White ? 1 : -1);
+    case Knight:
+        return (adf == 1 && adr == 2) || (adf == 2 && adr == 1);
+    case King:
+        return std::max(adf, adr) == 1;
+    case Bishop: diagonal = true; break;
+    case Rook: straight = true; break;
+    case Queen: straight = diagonal = true; break;
+    default: return false;
+    }
+    if (!((straight && (df == 0 || dr == 0)) || (diagonal && adf == adr)))
+        return false;
+    // Every square between the two must be empty.
+    const int sf = (df > 0) - (df < 0), sr = (dr > 0) - (dr < 0);
+    for (int f = fileOf(from) + sf, r = rankOf(from) + sr; makeSquare(f, r) != target; f += sf, r += sr)
+        if (board_[makeSquare(f, r)] != NoPiece)
+            return false;
+    return true;
+}
+
+Square Position::cheapestAttacker(Square target, Color by) const
+{
+    for (PieceType t : {Pawn, Knight, Bishop, Rook, Queen, King})
+        for (Square s = 0; s < 64; ++s)
+            if (board_[s] == makePiece(by, t) && attacksFrom(s, target))
+                return s;
+    return NoSquare;
 }
 
 bool Position::isInsufficientMaterial() const

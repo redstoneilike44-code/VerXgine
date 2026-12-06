@@ -44,6 +44,18 @@ public:
     // Copy-make helper: the position after m.
     Position after(const Move &m) const;
 
+    // Anarchy mode: moves the piece on m.from to m.to whatever the rules say.
+    // Whatever stands on m.to is captured (even a king, even one's own piece);
+    // a pawn landing on the first or last rank becomes m.promotion, or a queen.
+    // Castling and en passant never happen here: legal moves use makeMove().
+    void makeAnarchyMove(const Move &m);
+
+    // The cheapest piece of `by` attacking `target` (pawn first, king last),
+    // or NoSquare. The anarchy referee captures a hanging king with it.
+    Square cheapestAttacker(Square target, Color by) const;
+    // Does the piece on `from` attack `target` (with the board as it is)?
+    bool attacksFrom(Square from, Square target) const;
+
     bool isCapture(const Move &m) const;
     bool isInsufficientMaterial() const;
 

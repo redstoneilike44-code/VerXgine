@@ -11,6 +11,7 @@
 #include <vector>
 
 class QSvgRenderer;
+class QTimer;
 
 class BoardWidget : public QWidget {
     Q_OBJECT
@@ -23,6 +24,11 @@ public:
     // Moves the user may choose from; empty makes the board read-only.
     void setAllowedMoves(const std::vector<chess::Move> &moves);
     void setLastMove(const chess::Move &m);
+    // Anarchy mode: the side to move may drop any of its pieces on any other
+    // square. Legal moves (the allowed list) still get their cyan dots.
+    void setFreeMoves(bool free);
+    // Blinks the two squares of a move in red, to make an illegal move impossible to miss.
+    void flashMove(const chess::Move &m);
 
     bool isFlipped() const { return flipped_; }
     void setFlipped(bool flipped);
@@ -63,6 +69,10 @@ private:
     std::vector<chess::Move> allowed_;
     chess::Move lastMove_;
     bool flipped_ = false;
+    bool freeMoves_ = false;
+    chess::Move flashMove_;
+    int flashTicks_ = 0;  // remaining on/off phases; odd = red shown
+    QTimer *flashTimer_ = nullptr;
 
     chess::Square selected_ = chess::NoSquare;
     bool wasSelectedOnPress_ = false;

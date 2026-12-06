@@ -58,6 +58,29 @@ While a game runs you see:
   engine (cyan), `<` received, stderr in orange, problems in red. `W`/`B` tells two
   copies of the same engine apart; "Hide info lines" leaves just the protocol.
 
+## Anarchy mode
+
+Tick "Anarchy mode" in the New game dialog (any game mode). Then:
+
+- Whatever move an engine sends is played, legal or not, as long as it moves one
+  of its own pieces somewhere else. You may drag any of your pieces to any square
+  too (a red frame while dragging means "illegal, but allowed"; cyan dots still
+  show the legal moves).
+- Illegal moves appear in **red** in the move list, in long notation (`Nb1xh7`,
+  `e2-e8=Q`), and blink red on the board.
+- Engines only ever get `position fen <fen>`, after every move, never a move list.
+- Before each turn the referee checks the board: if the side to move can capture
+  the enemy king, the referee does it (shown in orange with `(K)`) and that side
+  wins by "king captured". A side with no king left loses.
+- A pawn that lands on the first or last rank becomes a queen.
+- Engines with an `IllegalEndsGame` option (Blunderbuss) get it set to `true`.
+- Saved PGNs carry `[Variant "VerXgine anarchy"]`; the position after each
+  illegal move is in a comment, since other programs cannot replay such moves.
+
+`VERXGINE_ANARCHY_SOAK=12 ./build/verxgine_enginetest -platform offscreen anarchySoak`
+plays real engines against Blunderbuss in anarchy mode and fails if any engine
+chokes on a position.
+
 ## Saving games
 
 Game → Save PGN (Ctrl+S) writes the current game, running or finished, to a
@@ -81,7 +104,7 @@ moves carry a comment `{eval/depth time}` (eval from White's side), e.g.
 4. UCI engines, You vs Engine ✔
 5. Engine vs Engine, clocks, eval bar, engine output, debug panel ✔
 6. Engine manager with options ✔
-7. Anarchy mode
+7. Anarchy mode ✔
 8. PGN save/load, FEN copy/paste, polish
 
 ## Layout

@@ -230,6 +230,50 @@ void pgnTests()
     check(!ok, "rejects an illegal move: " + error);
 }
 
+void anarchyTests()
+{
+    std::printf("Anarchy\n");
+    struct Case { const char *fen, *uci, *san, *after; };
+    const Case cases[] = {
+        // A knight flying across the board, capturing.
+        {Position::StartFen, "b1h7", "Nb1xh7", "rnbqkbnr/pppppppN/8/8/8/8/PPPPPPPP/R1BQKBNR b KQkq - 0 1"},
+        // A pawn teleporting forward three squares.
+        {Position::StartFen, "e2e5", "e2-e5", "rnbqkbnr/pppppppp/8/4P3/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"},
+        // A pawn landing on the last rank becomes a queen (and gives check here).
+        {"4k3/8/8/8/8/8/P7/4K3 w - - 0 1", "a2a8", "a2-a8=Q+", "Q3k3/8/8/8/8/8/8/4K3 b - - 0 1"},
+        // A black pawn reaching the first rank, too.
+        {"4k3/7p/8/8/8/8/8/4K3 b - - 0 1", "h7h1", "h7-h1=Q+", "4k3/8/8/8/8/8/8/4K2q w - - 0 2"},
+        // Capturing one's own piece; the rook teleport also kills the castling rights it touches.
+        {Position::StartFen, "e1e2", "Ke1xe2", "rnbqkbnr/pppppppp/8/8/8/8/PPPPKPPP/RNBQ1BNR b kq - 0 1"},
+        {Position::StartFen, "h1h5", "Rh1-h5", "rnbqkbnr/pppppppp/8/7R/8/8/PPPPPPPP/RNBQKBN1 b Qkq - 1 1"},
+    };
+    for (const Case &c : cases) {
+        Position p;
+        p.setFen(c.fen);
+        Move m = Move::fromUci(c.uci);
+        std::string san = anarchySan(p, m);
+        p.makeAnarchyMove(m);
+        check(san == c.san && p.fen() == c.after,
+              std::string(c.uci) + " -> " + san + "  " + p.fen());
+    }
+
+    // Capturing one's own king leaves that side without one.
+    Position p;
+    p.setFen("4k3/8/8/8/8/8/8/3QK3 w - - 0 1");
+    p.makeAnarchyMove(Move::fromUci("d1e1"));
+    check(p.kingSquare(White) == NoSquare && p.kingSquare(Black) == 60, "own king captured: White has none");
+
+    // The referee's attacker: cheapest first, and blocked lines do not count.
+    p.setFen("4k3/3P4/8/8/8/8/8/4R1K1 b - - 0 1");
+    check(p.cheapestAttacker(60, White) == parseSquare("d7"), "pawn is the cheapest attacker of e8");
+    p.setFen("4k3/8/8/8/8/8/4N3/4R1K1 b - - 0 1");
+    check(p.cheapestAttacker(60, White) == NoSquare, "rook behind its own knight does not attack");
+    p.setFen("4k3/8/8/8/8/8/8/Q3R1K1 b - - 0 1");
+    check(p.cheapestAttacker(60, White) == parseSquare("e1"), "rook before queen");
+    p.setFen("3Qk3/8/8/8/8/8/8/6K1 b - - 0 1");
+    check(p.cheapestAttacker(60, White) == parseSquare("d8"), "adjacent queen attacks");
+}
+
 void divide(int depth, const std::string &fen)
 {
     Position pos;
@@ -258,6 +302,7 @@ int main(int argc, char **argv)
     sanTests();
     gameEndTests();
     pgnTests();
+    anarchyTests();
     perftTests();
     std::printf("\n%s (%d failure%s)\n", failures ? "FAILED" : "ALL PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;

@@ -11,6 +11,7 @@
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QObject>
+#include <QSet>
 #include <QString>
 
 #include <array>
@@ -57,6 +58,11 @@ public:
     // or after the game ends.
     std::vector<chess::Move> humanMoves() const;
     bool playHumanMove(const chess::Move &m);
+    // Anarchy mode, human to move: any own piece may go to any other square.
+    bool humanCanMoveFreely() const;
+    // True for the move at `ply` (1 = first) that the anarchy referee played
+    // (capturing a hanging king), as opposed to a player's move.
+    bool isRefereeMove(int ply) const { return refereePlies_.contains(ply); }
 
     QString playerName(chess::Color c) const;  // engine name, "You", or "White"/"Black"
     qint64 remainingMs(chess::Color c) const;  // live clock value
@@ -96,6 +102,15 @@ private:
     void onEngineFailed(chess::Color side, const QString &reason);
     // Applies a move that passed all checks, and hands the turn over.
     void commitMove(const chess::Move &m);
+    // Can this move be played in anarchy mode at all? It needs one of the mover's own
+    // pieces on `from` and a different `to`; anything else has no meaning on the board.
+    bool isPlayableAnarchyMove(const chess::Move &m) const;
+    // Anarchy referee, run after every move and before every turn. Ends the game
+    // (and returns true) when a side has no king, or captures a hanging king.
+    bool runAnarchyReferee();
+    // `referee`: the anarchy referee's king capture (no player, no thinking time).
+    void appendMove(const chess::Move &m, bool byEngine, bool referee = false);
+    bool isHumanTurnNow() const;
     // Stops the mover's clock; returns false if they had already run out of time.
     bool stopClock();
     void checkFlag();
@@ -113,6 +128,7 @@ private:
 
     std::vector<std::optional<SearchInfo>> moveInfo_;  // parallel to game_.moves()
     std::optional<SearchInfo> searchInfo_;              // the running search's latest scored line
+    QSet<int> refereePlies_;
     std::vector<qint64> moveTimes_;  // thinking time per move in ms, parallel to game_.moves()
     QElapsedTimer moveTimer_;         // runs during every turn, with or without a clock
     QDateTime startTime_;
