@@ -78,6 +78,19 @@ class GuiTest : public QObject {
         return board->grab().toImage();
     }
 
+    // Right-button drag from one square to another (or a right click when they are equal).
+    void rightDrag(const char *from, const char *to, Qt::KeyboardModifiers mods = Qt::NoModifier)
+    {
+        const QPoint a = center(from), b = center(to);
+        auto ev = [&](QEvent::Type type, QPoint p, Qt::MouseButtons buttons) {
+            QMouseEvent e(type, QPointF(p), board->mapToGlobal(QPointF(p)), Qt::RightButton, buttons, mods);
+            QApplication::sendEvent(board, &e);
+        };
+        ev(QEvent::MouseButtonPress, a, Qt::RightButton);
+        if (a != b)
+            ev(QEvent::MouseMove, b, Qt::RightButton);
+        ev(QEvent::MouseButtonRelease, b, Qt::NoButton);
+    }
     void send(QEvent::Type type, QPoint p, Qt::MouseButtons buttons, QWidget *target = nullptr)
     {
         if (!target)
@@ -1325,6 +1338,52 @@ private slots:
         QVERIFY(!b->animationsEnabled());
         QCOMPARE(MainWindow(tmp.filePath("engines.json")).board()->animationsEnabled(), false);
         toggle->setChecked(true);
+    }
+
+    void arrowsAndSquareMarks()
+    {
+        using MC = BoardWidget::MarkColor;
+        rightDrag("e2", "e4");
+        QCOMPARE(int(board->arrows().size()), 1);
+        QVERIFY(board->arrows()[0].from == parseSquare("e2") && board->arrows()[0].to == parseSquare("e4"));
+        QVERIFY(board->arrows()[0].color == MC::Green);
+        // Drawn: green pixels on the shaft over e3.
+        auto isGreen = [](const QColor &c) { return c.green() > 180 && c.red() < 150 && c.blue() < 170; };
+        QVERIFY(countIn(board->grab().toImage(), "e3", +isGreen) > 100);
+        // The same arrow again removes it; with Shift it is red instead.
+        rightDrag("e2", "e4");
+        QVERIFY(board->arrows().empty());
+        rightDrag("g1", "f3", Qt::ShiftModifier);
+        rightDrag("g1", "f3", Qt::ControlModifier);  // another color replaces it
+        QCOMPARE(int(board->arrows().size()), 1);
+        QVERIFY(board->arrows()[0].color == MC::Yellow);
+        rightDrag("d1", "h5", Qt::AltModifier);
+        QVERIFY(board->arrows()[1].color == MC::Cyan);
+        // A right click marks a square; again removes the mark.
+        rightDrag("d4", "d4", Qt::ShiftModifier);
+        QCOMPARE(int(board->squareMarks().size()), 1);
+        QVERIFY(board->squareMarks()[0].color == MC::Red);
+        rightDrag("e5", "e5");
+        rightDrag("e5", "e5");
+        QCOMPARE(int(board->squareMarks().size()), 1);
+        shot("arrows", board);
+        // No move is made by any of this.
+        QCOMPARE(controller->game().plyCount(), 0);
+        // A left click clears everything.
+        click("a5");
+        QVERIFY(board->arrows().empty() && board->squareMarks().empty());
+        // So does the next position; refreshing the same one keeps them.
+        rightDrag("e2", "e4");
+        board->setPosition(controller->game().position());
+        QCOMPARE(int(board->arrows().size()), 1);
+        QVERIFY(controller->playHumanMove(Move::fromUci("d2d4")));
+        QVERIFY(board->arrows().empty());
+        // The right button does not disturb a selected piece's move either.
+        click("e7");
+        rightDrag("a7", "a5");
+        click("e7");
+        click("e5");
+        QCOMPARE(lastSan(), QString("e5"));
     }
 
     void newGameFromShownPosition()

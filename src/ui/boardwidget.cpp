@@ -5,6 +5,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QSvgRenderer>
+#include <QPainterPath>
 #include <QTimer>
 
 #include <cmath>
@@ -82,8 +83,12 @@ void BoardWidget::setPosition(const Position &pos)
         update();
         return;
     }
-    // A new position ends any running animation at once (the next move may already be here).
+    // A new position ends any running animation at once (the next move may already be here),
+    // and its arrows and marks: they were about the old one.
     anim_.reset();
+    arrows_.clear();
+    squareMarks_.clear();
+    markStart_ = NoSquare;
     frozen_.reset();
     animTimer_->stop();
     pos_ = pos;
@@ -390,14 +395,102 @@ QRect BoardWidget::promotionRect(int index) const
     return first.translated(0, (goesDown ? 1 : -1) * index * sq);
 }
 
+QColor BoardWidget::markColor(MarkColor c)
+{
+    switch (c) {
+    case MarkColor::Red: return theme::Red;
+    case MarkColor::Yellow: return theme::Yellow;
+    case MarkColor::Cyan: return theme::Cyan;
+    default: return QColor("#2ee86a");  // bright green
+    }
+}
+
+void BoardWidget::clearMarks()
+{
+    arrows_.clear();
+    squareMarks_.clear();
+    markStart_ = NoSquare;
+    update();
+}
+
+void BoardWidget::toggleArrow(const Arrow &a)
+{
+    for (auto it = arrows_.begin(); it != arrows_.end(); ++it)
+        if (it->from == a.from && it->to == a.to) {
+            if (it->color == a.color)
+                arrows_.erase(it);  // the same arrow again takes it away
+            else
+                it->color = a.color;
+            return;
+        }
+    arrows_.push_back(a);
+}
+
+void BoardWidget::toggleSquareMark(const SquareMark &m)
+{
+    for (auto it = squareMarks_.begin(); it != squareMarks_.end(); ++it)
+        if (it->square == m.square) {
+            if (it->color == m.color)
+                squareMarks_.erase(it);
+            else
+                it->color = m.color;
+            return;
+        }
+    squareMarks_.push_back(m);
+}
+
+void BoardWidget::paintArrow(QPainter &painter, QPointF from, QPointF to, const QColor &color, int sq)
+{
+    const QLineF line(from, to);
+    if (line.length() < 1)
+        return;
+    // Shaft and head as one outline, so the black edge goes all around it.
+    const double shaft = sq * 0.17, head = sq * 0.42, headLength = sq * 0.42;
+    const double len = line.length() - sq * 0.12;  // stop just short of the target's center
+    QPainterPath path;
+    path.moveTo(0, -shaft / 2);
+    path.lineTo(len - headLength, -shaft / 2);
+    path.lineTo(len - headLength, -head / 2);
+    path.lineTo(len, 0);
+    path.lineTo(len - headLength, head / 2);
+    path.lineTo(len - headLength, shaft / 2);
+    path.lineTo(0, shaft / 2);
+    path.closeSubpath();
+    painter.save();
+    painter.translate(from);
+    painter.rotate(-line.angle());
+    QColor fill = color;
+    fill.setAlpha(205);
+    painter.setPen(QPen(QColor(0, 0, 0, 170), 1.5));
+    painter.setBrush(fill);
+    painter.drawPath(path);
+    painter.restore();
+}
+
 void BoardWidget::mousePressEvent(QMouseEvent *e)
 {
+    if (e->button() == Qt::RightButton) {
+        clearSelection();
+        promoting_ = false;
+        markStart_ = squareAt(e->position().toPoint());
+        markPos_ = e->position().toPoint();
+        const auto mods = e->modifiers();
+        markDrawColor_ = mods & Qt::ShiftModifier     ? MarkColor::Red
+                         : mods & Qt::ControlModifier ? MarkColor::Yellow
+                         : mods & Qt::AltModifier     ? MarkColor::Cyan
+                                                      : MarkColor::Green;
+        update();
+        return;
+    }
     if (e->button() != Qt::LeftButton) {
         clearSelection();
         promoting_ = false;
         update();
         return;
     }
+    // A left click wipes the arrows and marks, as on Lichess.
+    if (!arrows_.empty() || !squareMarks_.empty())
+        clearMarks();
     const QPoint pos = e->position().toPoint();
 
     if (promoting_) {
@@ -432,6 +525,11 @@ void BoardWidget::mousePressEvent(QMouseEvent *e)
 
 void BoardWidget::mouseMoveEvent(QMouseEvent *e)
 {
+    if (markStart_ != NoSquare && (e->buttons() & Qt::RightButton)) {
+        markPos_ = e->position().toPoint();  // preview of the arrow being drawn
+        update();
+        return;
+    }
     if (pressSquare_ == NoSquare || !(e->buttons() & Qt::LeftButton))
         return;
     dragPos_ = e->position().toPoint();
@@ -445,6 +543,16 @@ void BoardWidget::mouseMoveEvent(QMouseEvent *e)
 
 void BoardWidget::mouseReleaseEvent(QMouseEvent *e)
 {
+    if (e->button() == Qt::RightButton) {
+        const Square from = markStart_, to = squareAt(e->position().toPoint());
+        markStart_ = NoSquare;
+        if (from != NoSquare && to == from)
+            toggleSquareMark({from, markDrawColor_});
+        else if (from != NoSquare && to != NoSquare)
+            toggleArrow({from, to, markDrawColor_});
+        update();
+        return;
+    }
     if (e->button() != Qt::LeftButton || pressSquare_ == NoSquare)
         return;
     const Square from = pressSquare_;
@@ -540,6 +648,26 @@ void BoardWidget::paintEvent(QPaintEvent *)
     }
     if (anim_)
         paintAnimation(painter, sq);
+
+    // Square marks: a ring inside the square, so the piece stays visible.
+    for (const SquareMark &m : squareMarks_) {
+        const QRectF r = QRectF(squareRect(m.square)).adjusted(sq * 0.06, sq * 0.06, -sq * 0.06, -sq * 0.06);
+        QColor c = markColor(m.color);
+        c.setAlpha(220);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(QColor(0, 0, 0, 150), sq * 0.1 + 2));
+        painter.drawEllipse(r);
+        painter.setPen(QPen(c, sq * 0.1));
+        painter.drawEllipse(r);
+    }
+    // Arrows on top of the pieces, then the one being drawn.
+    for (const Arrow &a : arrows_)
+        paintArrow(painter, squareCenter(a.from), squareCenter(a.to), markColor(a.color), sq);
+    if (markStart_ != NoSquare) {
+        const Square over = squareAt(markPos_);
+        if (over != NoSquare && over != markStart_)
+            paintArrow(painter, squareCenter(markStart_), squareCenter(over), markColor(markDrawColor_), sq);
+    }
 
     // Legal move markers: a dot on empty squares, a ring around capturable pieces.
     if (selected_ != NoSquare) {

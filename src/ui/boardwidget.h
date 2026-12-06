@@ -21,6 +21,19 @@ class QTimer;
 class BoardWidget : public QWidget {
     Q_OBJECT
 public:
+    // Arrows and square marks drawn with the right mouse button, as on Lichess.
+    // Colors by modifier: none = green, Shift = red, Ctrl = yellow, Alt = cyan.
+    enum class MarkColor { Green, Red, Yellow, Cyan };
+    struct Arrow {
+        chess::Square from, to;
+        MarkColor color;
+    };
+    struct SquareMark {
+        chess::Square square;
+        MarkColor color;
+    };
+    static QColor markColor(MarkColor c);
+
     explicit BoardWidget(QWidget *parent = nullptr);
 
     void setPosition(const chess::Position &pos);
@@ -57,6 +70,10 @@ public:
     static constexpr int SlideMs = 180;
     static constexpr int TeleportMs = 480;
 
+    const std::vector<Arrow> &arrows() const { return arrows_; }
+    const std::vector<SquareMark> &squareMarks() const { return squareMarks_; }
+    void clearMarks();
+
     bool isFlipped() const { return flipped_; }
     void setFlipped(bool flipped);
     void flip() { setFlipped(!flipped_); }
@@ -90,6 +107,9 @@ private:
     QRect promotionRect(int index) const;
     void paintPromotionPicker(QPainter &p, int sq);
     void paintAnimation(QPainter &p, int sq);
+    void paintArrow(QPainter &p, QPointF from, QPointF to, const QColor &color, int sq);
+    void toggleArrow(const Arrow &a);
+    void toggleSquareMark(const SquareMark &m);
     QPointF squareCenter(chess::Square s) const;
     static constexpr chess::PieceType PromotionOrder[4] = {chess::Queen, chess::Knight, chess::Rook,
                                                            chess::Bishop};
@@ -123,6 +143,12 @@ private:
     QTimer *animTimer_ = nullptr;
     bool animationsEnabled_ = true;
     chess::Square droppedFrom_ = chess::NoSquare, droppedTo_ = chess::NoSquare;  // last drag-and-drop
+
+    std::vector<Arrow> arrows_;
+    std::vector<SquareMark> squareMarks_;
+    chess::Square markStart_ = chess::NoSquare;  // right button held since this square
+    MarkColor markDrawColor_ = MarkColor::Green;
+    QPoint markPos_;
 
     chess::Square selected_ = chess::NoSquare;
     bool wasSelectedOnPress_ = false;

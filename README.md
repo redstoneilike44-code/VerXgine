@@ -91,6 +91,14 @@ VerXhess's `ShowTree` option (other engines don't have it and send no tree).
 - Licenses of the built-in sets, and why other sets were left out:
   [`resources/pieces/README.md`](resources/pieces/README.md).
 
+## Arrows and marks
+
+- **Right-drag** from one square to another draws an arrow; a **right click**
+  puts a ring on a square.
+- **Colors:** no key = green, **Shift** = red, **Ctrl** = yellow, **Alt** = cyan.
+- The same arrow or ring again removes it; in another color it changes color.
+- A left click on the board, or the next move, clears them.
+
 ## Animation
 
 - **Moves slide** to their square (about 0.2 s); a castling rook slides along,
@@ -191,7 +199,7 @@ Game → Open saved games lists them; Game → Save games automatically turns it
 7. Anarchy mode ✔
 8. PGN save/load, FEN copy/paste, polish ✔
 9. Extras: search tree panel ✔, sounds ✔, piece sets and board themes ✔, animation ✔,
-   arrows, analysis mode, matches, opening names, take back
+   arrows ✔, analysis mode, matches, opening names, take back
 
 ## Layout
 
