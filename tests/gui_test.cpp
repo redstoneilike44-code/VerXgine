@@ -9,6 +9,8 @@
 #include "ui/evalbar.h"
 #include "ui/mainwindow.h"
 #include "ui/newgamedialog.h"
+#include "ui/searchtreewidget.h"
+#include "chess/san.h"
 #include "ui/theme.h"
 
 #include <QApplication>
@@ -16,6 +18,7 @@
 #include <QComboBox>
 #include <QCheckBox>
 #include <QDialogButtonBox>
+#include <QDockWidget>
 #include <QFile>
 #include <QInputDialog>
 #include <QMessageBox>
@@ -730,6 +733,54 @@ private slots:
             dlgRow << b;
         QCOMPARE(dlgRow.size(), 2);
         checkRow(dlgRow, false, "new game Start/Cancel");
+    }
+
+    void searchTreePanel()
+    {
+        std::optional<EngineConfig> vx;
+        for (const EngineConfig &e : EngineStore::detectDefaults())
+            if (e.name == "VerXhess")
+                vx = e;
+        if (!vx)
+            QSKIP("VerXhess not installed");
+        QTemporaryDir tmp;
+        MainWindow w(tmp.filePath("engines.json"));
+        w.resize(1500, 900);
+        w.show();
+        QVERIFY(w.searchTreeDock()->isHidden());
+        QVERIFY(!w.controller()->searchTree());
+        w.searchTreeDock()->show();  // View -> Search tree
+        QVERIFY(w.controller()->searchTree());
+
+        GameSetup s;
+        s.start.setFen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3");
+        s.engines[White] = vx;
+        s.timeControl = TimeControl::moveTime(1500);
+        w.startGame(s, White);
+        SearchTreeWidget *tree = w.searchTreeWidget();
+        QTRY_VERIFY_WITH_TIMEOUT(tree->hasTree() && tree->tree().depth >= 8, 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(w.controller()->game().plyCount(), 1, 10000);
+        QTest::qWait(600);  // let the circles settle
+
+        // The main line is real SAN from the board position.
+        const QStringList line = tree->mainLine();
+        QVERIFY2(line.size() >= 3, qPrintable(line.join(' ')));
+        Position root;
+        root.setFen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3");
+        QVERIFY2(parseSan(root, line.first().toStdString()).isNull() == false, qPrintable(line.first()));
+
+        // Hovering a circle picks it (and shows the tooltip).
+        const QPointF at = tree->nodeCenter(1);
+        QMouseEvent move(QEvent::MouseMove, at, tree->mapToGlobal(at), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(tree, &move);
+        QCOMPARE(tree->hoveredNode(), 1);
+        shot("search_tree", &w);
+        shot("search_tree_panel", tree);
+
+        // Closing the panel turns the option off again.
+        w.searchTreeDock()->hide();
+        QVERIFY(!w.controller()->searchTree());
+        w.controller()->stopGame();
     }
 
     void newGameFromShownPosition()

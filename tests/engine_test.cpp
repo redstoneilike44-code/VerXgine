@@ -5,6 +5,7 @@
 #include "chess/pgn.h"
 #include "game/timecontrol.h"
 #include "uci/engineconfig.h"
+#include "uci/searchtree.h"
 #include "uci/uciengine.h"
 #include "ui/evalbar.h"
 
@@ -596,6 +597,68 @@ private slots:
             QVERIFY2(c.game().termination() != Termination::EngineError, qPrintable(c.pgnText()));
             c.stopGame();
         }
+    }
+
+    void searchTreeParse()
+    {
+        auto t = SearchTree::parse(R"(vxtree {"depth":11,"score":26,"nodes":[[-1,"",26,0,120860,0],)"
+                                   R"([0,"b1c3",-26,0,46362,1],[1,"g8f6",26,0,30040,2],[0,"d2d4",-30,1,500,1]]})");
+        QVERIFY(t);
+        QCOMPARE(t->depth, 11);
+        QCOMPARE(int(t->nodes.size()), 4);
+        QCOMPARE(t->nodes[1].move, QString("b1c3"));
+        QCOMPARE(t->nodes[3].bound, 1);
+        // Scores flip to the engine's side on odd plies.
+        QCOMPARE(t->engineScore(1), 26);
+        QCOMPARE(t->engineScore(2), 26);
+        QCOMPARE(t->engineScore(3), 30);
+        // Cut-off or broken lines are ignored, not crashes.
+        QVERIFY(!SearchTree::parse(R"(vxtree {"depth":11,"score":26,"nodes":[[-1,"",26,0,1)"));
+        QVERIFY(!SearchTree::parse(R"(vxtree {"depth":1,"score":0,"nodes":[[3,"e2e4",0,0,1,1]]})"));
+        QVERIFY(!SearchTree::parse("something else"));
+    }
+
+    void searchTreeFromVerXhess()
+    {
+        auto vx = installed("VerXhess");
+        if (!vx)
+            QSKIP("VerXhess not installed");
+        GameController c;
+        QStringList sent;
+        int trees = 0, biggest = 0;
+        connect(&c, &GameController::engineLine, &c, [&](Color, const QString &, bool out, const QString &l) {
+            if (out)
+                sent << l;
+        });
+        connect(&c, &GameController::engineInfo, &c, [&](Color, const SearchInfo &i) {
+            if (auto t = SearchTree::parse(i.string)) {
+                ++trees;
+                biggest = qMax(biggest, int(t->nodes.size()));
+            }
+        });
+        c.setSearchTree(true);
+        GameSetup s;
+        // Out of VerXhess's opening book, so it really searches.
+        s.start.setFen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3");
+        s.engines[White] = vx;
+        s.timeControl = TimeControl::moveTime(300);
+        c.newGame(s);
+        QTRY_COMPARE_WITH_TIMEOUT(c.game().plyCount(), 1, 10000);
+        QVERIFY(sent.contains("setoption name ShowTree value true"));
+        QVERIFY2(trees >= 3 && biggest > 20, qPrintable(QStringLiteral("%1 trees, biggest %2").arg(trees).arg(biggest)));
+
+        // Turned off between searches: sent before the next "go", never during one.
+        c.setSearchTree(false);
+        QVERIFY(c.playHumanMove(c.game().position().legalMoves().front()));
+        QTRY_COMPARE_WITH_TIMEOUT(c.game().plyCount(), 3, 10000);
+        const int off = int(sent.indexOf("setoption name ShowTree value false"));
+        QVERIFY(off > 0);
+        QVERIFY(sent.mid(off + 1).join('\n').contains("go movetime"));
+        const int before = trees;
+        QVERIFY(c.playHumanMove(c.game().position().legalMoves().front()));
+        QTRY_COMPARE_WITH_TIMEOUT(c.game().plyCount(), 5, 10000);
+        QCOMPARE(trees, before);  // no more trees once it is off
+        c.stopGame();
     }
 
     void stopGameAndNewGameDuringSearch()

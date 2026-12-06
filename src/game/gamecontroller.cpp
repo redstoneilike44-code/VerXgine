@@ -116,6 +116,9 @@ void GameController::newGame(const GameSetup &setup)
         QMap<QString, QString> overrides;
         if (setup_.anarchy)
             overrides.insert("IllegalEndsGame", "true");
+        if (searchTree_)
+            overrides.insert("ShowTree", "true");
+        treeOptionPending_ = {false, false};
         // Both engines may be the same program: each still gets its own process.
         for (UciEngine *e : engines_)
             if (e)
@@ -189,6 +192,37 @@ void GameController::loadGame(const PgnGame &pgn)
     viewPly_ = game_.plyCount();
     emit movesChanged();
     emit viewChanged();
+}
+
+void GameController::setSearchTree(bool on)
+{
+    if (on == searchTree_)
+        return;
+    searchTree_ = on;
+    for (Color c : {White, Black}) {
+        UciEngine *e = engines_[c];
+        if (!e || e->state() == UciEngine::State::NotStarted || e->state() == UciEngine::State::Starting
+            || e->state() == UciEngine::State::Initializing)
+            continue;  // still starting: it will get the option with the others in start()
+        // UCI forbids setoption during a search: wait for the next one.
+        if (e->state() == UciEngine::State::Idle)
+            sendTreeOption(c);
+        else
+            treeOptionPending_[c] = true;
+    }
+}
+
+void GameController::sendTreeOption(Color c)
+{
+    treeOptionPending_[c] = false;
+    UciEngine *e = engines_[c];
+    if (!e)
+        return;
+    for (const UciOption &o : e->options())
+        if (o.name == "ShowTree") {
+            e->sendRaw(QStringLiteral("setoption name ShowTree value %1").arg(searchTree_ ? "true" : "false"));
+            return;
+        }
 }
 
 std::optional<Color> GameController::resigningSide() const
@@ -313,6 +347,8 @@ void GameController::requestEngineMove()
     if (!e)
         return;
     searchInfo_.reset();
+    if (treeOptionPending_[side] && e->state() == UciEngine::State::Idle)
+        sendTreeOption(side);
     e->go(positionCommand(), goCommand());
     if (setup_.timeControl.type != TimeControl::Type::Clock) {
         qint64 limit = setup_.timeControl.type == TimeControl::Type::MoveTime ? setup_.timeControl.moveTimeMs : 1000;

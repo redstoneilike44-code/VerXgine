@@ -7,6 +7,7 @@
 #include "ui/evalbar.h"
 #include "ui/movelistwidget.h"
 #include "ui/newgamedialog.h"
+#include "ui/searchtreewidget.h"
 #include "ui/theme.h"
 
 #include "chess/pgn.h"
@@ -188,12 +189,25 @@ MainWindow::MainWindow(const QString &engineStorePath, QWidget *parent)
     addDockWidget(Qt::BottomDockWidgetArea, debugDock_);
     resizeDocks({debugDock_}, {170}, Qt::Vertical);
 
+    // Search tree: hidden until asked for, since printing the tree costs the engine a little.
+    tree_ = new SearchTreeWidget;
+    treeDock_ = new QDockWidget("Search tree", this);
+    treeDock_->setObjectName("searchTree");
+    treeDock_->setWidget(tree_);
+    addDockWidget(Qt::RightDockWidgetArea, treeDock_);
+    treeDock_->hide();
+
     createMenus();
     // Window size, dock and panel layout as the user left them.
     QSettings st;
     restoreGeometry(st.value("window/geometry").toByteArray());
     restoreState(st.value("window/state").toByteArray());
     connect(controller_, &GameController::gameOver, this, &MainWindow::autoSave);
+    // The panel being open is what turns ShowTree on (restoreState may have opened it).
+    connect(treeDock_, &QDockWidget::visibilityChanged, this, [this] {
+        controller_->setSearchTree(!treeDock_->isHidden());
+    });
+    controller_->setSearchTree(!treeDock_->isHidden());
     connect(controller_, &GameController::movesChanged, this, &MainWindow::updateTitle);
 
     connect(board_, &BoardWidget::moveChosen, controller_, &GameController::playHumanMove);
@@ -378,6 +392,10 @@ void MainWindow::createMenus()
     debug->setText("Engine &debug");
     debug->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
     view->addAction(debug);
+    QAction *tree = treeDock_->toggleViewAction();
+    tree->setText("Search &tree");
+    tree->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_T));
+    view->addAction(tree);
 
     QMenu *help = menuBar()->addMenu("&Help");
     help->addAction("&Keyboard shortcuts", QKeySequence(Qt::Key_F1), this, &MainWindow::showShortcuts);
@@ -450,6 +468,7 @@ void MainWindow::showNewGameDialog()
 void MainWindow::startGame(const GameSetup &setup, Color viewer)
 {
     debug_->clear();
+    tree_->clear();
     setFlipped(viewer == Black);
     controller_->newGame(setup);
     updateTitle();
@@ -491,6 +510,11 @@ std::optional<Evaluation> MainWindow::evaluationAt(int ply) const
 void MainWindow::onEngineInfo(int side, const SearchInfo &info)
 {
     const Game &game = controller_->game();
+    if (info.string.startsWith(SearchTree::Prefix)) {
+        if (auto t = SearchTree::parse(info.string))
+            tree_->setTree(*t, game.position(), controller_->playerName(Color(side)));
+        return;
+    }
     engineOutput_[side]->addInfo(info, game.position(), game.plyCount());
     if (controller_->isAtLatestPly() && info.hasScore && !info.pv.isEmpty())
         evalBar_->setEvaluation(Evaluation::fromInfo(info, Color(side)));
@@ -608,6 +632,7 @@ bool MainWindow::loadPgnFile(const QString &path)
 void MainWindow::showLoadedGame()
 {
     debug_->clear();
+    tree_->clear();
     for (EngineOutputWidget *w : engineOutput_)
         w->setVisible(false);
     noEngineLabel_->setVisible(true);
@@ -710,6 +735,7 @@ void MainWindow::showShortcuts()
         {"Ctrl+Alt+C", "Copy FEN of the shown position"}, {"Ctrl+Alt+V", "Paste FEN"},
         {"← →", "Previous / next move"},  {"Home End", "Start / last move"},
         {"Ctrl+F", "Flip board"},          {"Ctrl+D", "Engine debug panel"},
+        {"Ctrl+T", "Search tree panel (VerXhess)"},
         {"Ctrl+E", "Manage engines"},      {"F1", "This list"},
         {"Ctrl+Q", "Quit"},
     };

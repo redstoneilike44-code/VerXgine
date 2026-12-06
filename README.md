@@ -64,6 +64,19 @@ While a game runs you see:
   engine (cyan), `<` received, stderr in orange, problems in red. `W`/`B` tells two
   copies of the same engine apart; "Hide info lines" leaves just the protocol.
 
+## Search tree (VerXhess)
+
+View → Search tree (Ctrl+T) opens a panel that draws VerXhess's search tree
+live, after every finished depth. While the panel is open, VerXgine turns on
+VerXhess's `ShowTree` option (other engines don't have it and send no tree).
+
+- The middle circle is the position on the board; each ring outwards is one
+  more ply, each circle a position, each line a move.
+- Color = score for the engine: orange worse, grey even, cyan better.
+  Filled = exact score, ring = cut off early by alpha-beta.
+  Size = positions searched below it. Yellow = the main line.
+- Hover a circle for its line, score and node count.
+
 ## Anarchy mode
 
 Tick "Anarchy mode" in the New game dialog (any game mode). Then:
@@ -118,6 +131,7 @@ Game → Open saved games lists them; Game → Save games automatically turns it
   the board is read-only (press End to get back to the game).
 - Ctrl+F flips the board, Ctrl+D toggles the engine debug panel, Ctrl+N starts a new game.
 - Game → Resign (Ctrl+R) in games with a human player.
+- Ctrl+T opens the search tree panel.
 - Help → Keyboard shortcuts (F1) lists them all. The window remembers its size and panels.
 
 ## Roadmap
@@ -130,6 +144,8 @@ Game → Open saved games lists them; Game → Save games automatically turns it
 6. Engine manager with options ✔
 7. Anarchy mode ✔
 8. PGN save/load, FEN copy/paste, polish ✔
+9. Extras: search tree panel ✔, sounds, piece sets and board themes, animation,
+   arrows, analysis mode, matches, opening names, take back
 
 ## Layout
 

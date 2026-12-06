@@ -53,6 +53,11 @@ public:
     // to move in You vs You; nullopt when nobody can resign now.
     std::optional<chess::Color> resigningSide() const;
     void resign();
+    // Asks engines that have VerXhess's ShowTree option to print their search tree
+    // (for the Search tree panel). Applies at once to waiting engines, otherwise
+    // before their next search; also to every later game.
+    void setSearchTree(bool on);
+    bool searchTree() const { return searchTree_; }
 
     bool isRunning() const { return running_; }
     bool isStartingEngines() const { return startingEngines_; }
@@ -124,6 +129,7 @@ private:
     void checkFlag();
     void finish(chess::Result result, chess::Termination why);
     void loseFor(chess::Color loser, chess::Termination why);
+    void sendTreeOption(chess::Color c);
     QString positionCommand() const;
     QString goCommand() const;
 
@@ -137,7 +143,9 @@ private:
     std::vector<std::optional<SearchInfo>> moveInfo_;  // parallel to game_.moves()
     std::optional<SearchInfo> searchInfo_;              // the running search's latest scored line
     QSet<int> refereePlies_;
-    std::optional<chess::PgnGame> loaded_;  // the PGN as read, for names and saving again
+    std::optional<chess::PgnGame> loaded_;
+    bool searchTree_ = false;
+    std::array<bool, 2> treeOptionPending_{};  // ShowTree changed while that engine was thinking  // the PGN as read, for names and saving again
     std::vector<qint64> moveTimes_;  // thinking time per move in ms, parallel to game_.moves()
     QElapsedTimer moveTimer_;         // runs during every turn, with or without a clock
     QDateTime startTime_;

@@ -15,6 +15,7 @@ class BoardWidget;
 class EngineDebugWidget;
 class EngineOutputWidget;
 class MoveListWidget;
+class SearchTreeWidget;
 class QAction;
 class QDockWidget;
 class QLabel;
@@ -42,6 +43,8 @@ public:
     bool pasteFen(const QString &fen, bool askAnarchy = true);
     // Where every finished or stopped game is appended (Game -> Save games automatically).
     QString autoSavePath() const { return autoSavePath_; }
+    SearchTreeWidget *searchTreeWidget() const { return tree_; }
+    QDockWidget *searchTreeDock() const { return treeDock_; }
 
 protected:
     void closeEvent(QCloseEvent *e) override;
@@ -83,6 +86,8 @@ private:
     QLabel *noEngineLabel_ = nullptr;
     QDockWidget *debugDock_ = nullptr;
     EngineDebugWidget *debug_ = nullptr;
+    QDockWidget *treeDock_ = nullptr;
+    SearchTreeWidget *tree_ = nullptr;
     QTimer *clockTimer_ = nullptr;
     QAction *resignAction_ = nullptr;
     QAction *autoSaveAction_ = nullptr;

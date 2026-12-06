@@ -57,6 +57,10 @@ void EngineDebugWidget::addLine(chess::Color side, const QString &engine, bool s
 {
     if (hideInfo_->isChecked() && !sent && line.startsWith("info "))
         return;
+    // A search tree line can be 40 KB of JSON: one per depth would swamp the panel.
+    QString shown = line;
+    if (shown.size() > 400)
+        shown = shown.left(200) + QStringLiteral(" … (%1 characters in all)").arg(line.size());
     const bool err = line.startsWith("[stderr]");
     const QColor color = sent ? theme::Cyan : err ? theme::Orange : theme::Text;
     // "W" / "B" tells two copies of the same engine apart.
@@ -65,7 +69,7 @@ void EngineDebugWidget::addLine(chess::Color side, const QString &engine, bool s
                                "<span style='color:%3'>%4 %5 %6  %7</span></span>")
                     .arg(theme::TextDim.name(), QTime::currentTime().toString("HH:mm:ss.zzz"), color.name(),
                          sent ? "&gt;" : "&lt;", side == chess::White ? "W" : "B", engine.toHtmlEscaped(),
-                         line.toHtmlEscaped());
+                         shown.toHtmlEscaped());
     if (!flushTimer_->isActive())
         flushTimer_->start();
 }
