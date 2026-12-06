@@ -1,2 +1,33 @@
+# Build output (any build folder, IDE build folders)
 build/
+build-*/
+cmake-build-*/
+CMakeUserPresets.json
+compile_commands.json
+CMakeCache.txt
+CMakeFiles/
+Testing/
+
+# Test output: screenshots, temporary engines and logs
+shots/
+*.log
+core
+core.*
+vgcore.*
+
+# Editor and IDE files
 *.user
+.vscode/
+.idea/
+.cache/
+.clangd
+*.swp
+*~
+.DS_Store
+
+# Local settings, keys and private notes: never in the repo
+.env
+*.pem
+*.key
+.claude/
+*.local.*
