@@ -5,6 +5,7 @@
 #include "game/timecontrol.h"
 #include "uci/engineconfig.h"
 #include "uci/uciengine.h"
+#include "ui/evalbar.h"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -146,6 +147,39 @@ private slots:
         QCOMPARE(e->effectiveWorkingDirectory(), QString("/tmp"));
     }
 
+    void evaluation()
+    {
+        SearchInfo i;
+        i.hasScore = true;
+        i.score = 120;
+        auto e = Evaluation::fromInfo(i, Black);  // Black's engine says +1.20 for Black
+        QVERIFY(e && !e->mate);
+        QCOMPARE(e->value, -120);
+        QCOMPARE(e->text(), QString("-1.20"));
+        QVERIFY(e->whiteShare() < 0.5);
+        i.mate = true;
+        i.score = 3;
+        QCOMPARE(Evaluation::fromInfo(i, White)->text(), QString("M3"));
+        QCOMPARE(Evaluation::fromInfo(i, White)->whiteShare(), 1.0);
+        QCOMPARE(Evaluation::fromInfo(i, Black)->text(), QString("-M3"));
+        i.score = 0;  // "mate 0": the side to move is mated
+        QCOMPARE(Evaluation::fromInfo(i, White)->whiteShare(), 0.0);
+        QCOMPARE((Evaluation{false, 0}.whiteShare()), 0.5);
+        QVERIFY(qAbs(Evaluation{false, 300}.whiteShare() - 0.75) < 0.02);
+        QVERIFY(qAbs(Evaluation{false, 100}.whiteShare() - 0.59) < 0.02);
+        i.hasScore = false;
+        QVERIFY(!Evaluation::fromInfo(i, White));
+    }
+
+    void verxhessDefaults()
+    {
+        auto vx = installed("VerXhess");
+        if (!vx)
+            QSKIP("VerXhess not installed");
+        QCOMPARE(vx->options.value("Threads"), QString("4"));
+        QCOMPARE(vx->options.value("Hash"), QString("512"));
+    }
+
     void detectsInstalledEngines()
     {
         QStringList names;
@@ -278,6 +312,45 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(c.game().isOver(), 8000);
         QVERIFY(c.game().termination() == Termination::Timeout);
         QVERIFY(c.game().result() == Result::BlackWins);
+    }
+
+    void engineVsEngine()
+    {
+        auto vx = installed("VerXhess");
+        auto sf = installed("Stockfish");
+        if (!vx || !sf)
+            QSKIP("needs VerXhess and Stockfish");
+        GameController c;
+        QSignalSpy lines(&c, &GameController::engineLine);
+        GameSetup s;
+        s.engines[White] = vx;
+        s.engines[Black] = sf;
+        s.timeControl = TimeControl::clock(20000, 50);
+        c.newGame(s);
+        QVERIFY(c.mode() == GameController::Mode::EngineVsEngine);
+        QTRY_VERIFY_WITH_TIMEOUT(c.game().plyCount() >= 10 || c.game().isOver(), 30000);
+        QVERIFY(c.humanMoves().empty());  // nobody human to move, ever
+        // Engine moves keep the search they were based on. Book or "signature" moves
+        // (VerXhess' first move) come without a search, so not every ply has one.
+        int withInfo = 0;
+        for (int ply = 1; ply <= 10; ++ply)
+            withInfo += c.moveInfo(ply).has_value();
+        QVERIFY2(withInfo >= 7, qPrintable(QString("only %1 of 10 moves have search info").arg(withInfo)));
+        // Both sides talked, and the debug signal says which side each line belongs to.
+        bool white = false, black = false;
+        for (const auto &args : lines) {
+            Color side = args.at(0).value<Color>();
+            QString engine = args.at(1).toString();
+            white |= side == White && engine == "VerXhess";
+            black |= side == Black && engine == "Stockfish";
+        }
+        QVERIFY(white && black);
+        // VerXhess gets its configured options.
+        bool threads = false;
+        for (const auto &args : lines)
+            threads |= args.at(2).toBool() && args.at(3).toString() == "setoption name Threads value 4";
+        QVERIFY(threads);
+        c.stopGame();
     }
 
     void stopGameAndNewGameDuringSearch()

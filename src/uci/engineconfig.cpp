@@ -105,7 +105,7 @@ QList<EngineConfig> EngineStore::detectDefaults()
 {
     QList<EngineConfig> found;
     const QString home = QDir::homePath();
-    auto add = [&](const QString &name, const QString &path) {
+    auto add = [&](const QString &name, const QString &path, const QMap<QString, QString> &options = {}) {
         QFileInfo fi(path);
         if (!fi.isFile() || !fi.isExecutable())
             return;
@@ -113,10 +113,10 @@ QList<EngineConfig> EngineStore::detectDefaults()
         for (const EngineConfig &e : found)
             if (QFileInfo(e.command).canonicalFilePath() == canonical)
                 return;
-        found << EngineConfig{name, fi.absoluteFilePath(), {}, {}, {}};
+        found << EngineConfig{name, fi.absoluteFilePath(), {}, {}, options};
     };
 
-    add("VerXhess", home + "/Claude's home/VerXhess-repo/verxhess");
+    add("VerXhess", home + "/Claude's home/VerXhess-repo/verxhess", {{"Threads", "4"}, {"Hash", "512"}});
     add("Blunderbuss", home + "/Claude's home/VerXhess-repo/tools/blunderbuss.sh");
 
     // A self-built Stockfish lives somewhere below ~/stockfish (e.g. src/.../src/stockfish).

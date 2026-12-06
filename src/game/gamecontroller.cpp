@@ -74,6 +74,8 @@ void GameController::newGame(const GameSetup &setup)
 
     setup_ = setup;
     game_.reset(setup.start);
+    moveInfo_.clear();
+    searchInfo_.reset();
     viewPly_ = 0;
     remaining_ = {setup.timeControl.baseMs, setup.timeControl.baseMs};
     running_ = !game_.isOver();
@@ -86,9 +88,16 @@ void GameController::newGame(const GameSetup &setup)
             auto *e = new UciEngine(*setup_.engines[c], this);
             engines_[c] = e;
             const QString name = e->name();
-            connect(e, &UciEngine::lineSent, this, [this, name](const QString &l) { emit engineLine(name, true, l); });
-            connect(e, &UciEngine::lineReceived, this, [this, name](const QString &l) { emit engineLine(name, false, l); });
-            connect(e, &UciEngine::info, this, [this, c](const SearchInfo &i) { emit engineInfo(c, i); });
+            connect(e, &UciEngine::lineSent, this, [this, c, name](const QString &l) { emit engineLine(c, name, true, l); });
+            connect(e, &UciEngine::lineReceived, this, [this, c, name](const QString &l) { emit engineLine(c, name, false, l); });
+            connect(e, &UciEngine::info, this, [this, c](const SearchInfo &i) {
+                if (!running_ || game_.position().sideToMove() != c)
+                    return;
+                // Keep the deepest scored line: that is what the engine's move is based on.
+                if (i.hasScore && !i.pv.isEmpty())
+                    searchInfo_ = i;
+                emit engineInfo(c, i);
+            });
             connect(e, &UciEngine::bestMove, this, [this, c](const QString &m) { onBestMove(c, m); });
             connect(e, &UciEngine::failed, this, [this, c](const QString &r) { onEngineFailed(c, r); });
             connect(e, &UciEngine::ready, this, &GameController::onEngineReady);
@@ -201,6 +210,7 @@ void GameController::requestEngineMove()
     UciEngine *e = engines_[side];
     if (!e)
         return;
+    searchInfo_.reset();
     e->go(positionCommand(), goCommand());
     if (setup_.timeControl.type != TimeControl::Type::Clock) {
         qint64 limit = setup_.timeControl.type == TimeControl::Type::MoveTime ? setup_.timeControl.moveTimeMs : 1000;
@@ -253,7 +263,10 @@ void GameController::commitMove(const Move &m)
 {
     if (!stopClock())
         return;  // the move came too late
+    const bool byEngine = !setup_.isHuman(game_.position().sideToMove());
     game_.play(m);
+    moveInfo_.push_back(byEngine ? searchInfo_ : std::nullopt);
+    searchInfo_.reset();
     viewPly_ = game_.plyCount();
     emit movesChanged();
     emit viewChanged();
@@ -301,6 +314,18 @@ void GameController::finish(Result result, Termination why)
     destroyEngines();
     emit viewChanged();
     emit gameOver();
+}
+
+std::optional<SearchInfo> GameController::moveInfo(int ply) const
+{
+    if (ply < 1 || ply > int(moveInfo_.size()))
+        return std::nullopt;
+    return moveInfo_[ply - 1];
+}
+
+std::optional<SearchInfo> GameController::currentInfo() const
+{
+    return running_ ? searchInfo_ : std::nullopt;
 }
 
 qint64 GameController::remainingMs(Color c) const

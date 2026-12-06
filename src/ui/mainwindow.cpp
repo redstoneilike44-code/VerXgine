@@ -1,7 +1,9 @@
 #include "ui/mainwindow.h"
 #include "game/gamecontroller.h"
 #include "ui/boardwidget.h"
-#include "chess/san.h"
+#include "ui/enginedebugwidget.h"
+#include "ui/engineoutputwidget.h"
+#include "ui/evalbar.h"
 #include "ui/movelistwidget.h"
 #include "ui/newgamedialog.h"
 #include "ui/theme.h"
@@ -59,45 +61,33 @@ void setClock(QLabel *clock, const QString &name, const QString &time, bool acti
                             timeColor, time));
 }
 
-// "+0.35", "-1.20", "#5", "#-3": from White's point of view.
-QString formatScore(const SearchInfo &info, Color mover)
-{
-    if (!info.hasScore)
-        return "?";
-    int v = mover == White ? info.score : -info.score;
-    if (info.mate)
-        return QStringLiteral("#%1").arg(v);
-    return QString::asprintf("%+.2f", v / 100.0);
-}
-
-QString formatNodes(qint64 n)
-{
-    if (n < 0)
-        return "-";
-    if (n >= 10'000'000)
-        return QString::number(n / 1'000'000) + "M";
-    if (n >= 10'000)
-        return QString::number(n / 1000) + "k";
-    return QString::number(n);
-}
-
-// Converts a UCI principal variation to SAN, stopping at the first move that does not fit.
-QString pvToSan(Position pos, const QStringList &pv, int maxMoves = 12)
-{
-    QStringList out;
-    for (const QString &uci : pv) {
-        if (out.size() >= maxMoves) {
-            out << "…";
-            break;
-        }
-        Move m = Move::fromUci(uci.toStdString());
-        if (m.isNull() || !pos.isLegal(m))
-            break;
-        out << QString::fromStdString(toSan(pos, m));
-        pos.makeMove(m);
+// Holds the eval bar and the board side by side, both exactly as tall as the
+// board's squares, centered in whatever space the window gives them.
+class BoardArea : public QWidget {
+public:
+    BoardArea(EvalBar *bar, BoardWidget *board) : bar_(bar), board_(board)
+    {
+        bar->setParent(this);
+        board->setParent(this);
+        setMinimumSize(300, 260);
     }
-    return out.join(' ');
-}
+
+protected:
+    void resizeEvent(QResizeEvent *) override
+    {
+        const int margin = 16, gap = 10, barWidth = bar_->width();
+        int side = qMin(height() - 2 * margin, width() - 2 * margin - gap - barWidth);
+        side = qMax(8, side / 8 * 8);  // whole squares only, like the board itself
+        const int total = barWidth + gap + side;
+        const int x = (width() - total) / 2, y = (height() - side) / 2;
+        bar_->setGeometry(x, y, barWidth, side);
+        board_->setGeometry(x + barWidth + gap, y, side, side);
+    }
+
+private:
+    EvalBar *bar_;
+    BoardWidget *board_;
+};
 
 } // namespace
 
@@ -109,31 +99,26 @@ MainWindow::MainWindow(const QString &engineStorePath, QWidget *parent)
 
     controller_ = new GameController(this);
     board_ = new BoardWidget;
+    evalBar_ = new EvalBar;
     sidePanel_ = createSidePanel();
 
-    auto *boardHolder = new QWidget;
-    auto *boardLayout = new QHBoxLayout(boardHolder);
-    boardLayout->setContentsMargins(16, 16, 8, 16);
-    boardLayout->addWidget(board_);
+    auto *boardHolder = new BoardArea(evalBar_, board_);
 
     auto *splitter = new QSplitter(Qt::Horizontal);
     splitter->addWidget(boardHolder);
     splitter->addWidget(sidePanel_);
     splitter->setStretchFactor(0, 3);
-    splitter->setStretchFactor(1, 1);
+    splitter->setStretchFactor(1, 2);
+    splitter->setSizes({800, 460});
     splitter->setChildrenCollapsible(false);
     setCentralWidget(splitter);
 
-    debugLog_ = new QPlainTextEdit;
-    debugLog_->setReadOnly(true);
-    debugLog_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    debugLog_->setPlaceholderText("Raw UCI traffic will appear here.");
-    debugLog_->setMaximumBlockCount(20000);  // engine games produce a lot of lines
+    debug_ = new EngineDebugWidget;
     debugDock_ = new QDockWidget("Engine debug", this);
     debugDock_->setObjectName("engineDebug");
-    debugDock_->setWidget(debugLog_);
+    debugDock_->setWidget(debug_);
     addDockWidget(Qt::BottomDockWidgetArea, debugDock_);
-    resizeDocks({debugDock_}, {160}, Qt::Vertical);
+    resizeDocks({debugDock_}, {170}, Qt::Vertical);
 
     createMenus();
 
@@ -143,7 +128,7 @@ MainWindow::MainWindow(const QString &engineStorePath, QWidget *parent)
     connect(controller_, &GameController::viewChanged, this, &MainWindow::refreshView);
     connect(controller_, &GameController::engineInfo, this,
             [this](Color side, const SearchInfo &i) { onEngineInfo(side, i); });
-    connect(controller_, &GameController::engineLine, this, &MainWindow::onEngineLine);
+    connect(controller_, &GameController::engineLine, debug_, &EngineDebugWidget::addLine);
     connect(controller_, &GameController::message, this, &MainWindow::showMessage);
     connect(controller_, &GameController::gameOver, this, &MainWindow::updateClocks);
 
@@ -168,22 +153,25 @@ MainWindow::MainWindow(const QString &engineStorePath, QWidget *parent)
     nav(Qt::Key_Home, [this] { controller_->setViewPly(0); });
     nav(Qt::Key_End, [this] { controller_->setViewPly(controller_->game().plyCount()); });
 
-    controller_->newGame();
+    startGame(GameSetup(), White);
 }
 
 QWidget *MainWindow::createSidePanel()
 {
     auto *panel = new QWidget;
-    panel->setMinimumWidth(300);
+    panel->setMinimumWidth(400);
     auto *v = new QVBoxLayout(panel);
     v->setContentsMargins(8, 16, 16, 16);
     v->setSpacing(8);
 
-    // Black's clock on top, White's below: matches the default board orientation.
+    // The top clock belongs to the player at the top of the board; flipping swaps them.
     blackClock_ = makeClock();
     whiteClock_ = makeClock();
-    v->addWidget(blackClock_);
-    v->addWidget(whiteClock_);
+    clockLayout_ = new QVBoxLayout;
+    clockLayout_->setSpacing(8);
+    clockLayout_->addWidget(blackClock_);
+    clockLayout_->addWidget(whiteClock_);
+    v->addLayout(clockLayout_);
 
     statusLabel_ = new QLabel;
     QFont sf = statusLabel_->font();
@@ -193,19 +181,35 @@ QWidget *MainWindow::createSidePanel()
     statusLabel_->setWordWrap(true);
     v->addWidget(statusLabel_);
 
-    v->addSpacing(4);
-    v->addWidget(sectionTitle("Moves"));
+    // Moves above, engine output below, with a draggable divider between them.
+    auto *movesPart = new QWidget;
+    auto *mv = new QVBoxLayout(movesPart);
+    mv->setContentsMargins(0, 4, 0, 4);
+    mv->addWidget(sectionTitle("Moves"));
     moveList_ = new MoveListWidget;
-    v->addWidget(moveList_, 3);
-    v->addWidget(createNavigationBar());
+    mv->addWidget(moveList_, 1);
+    mv->addWidget(createNavigationBar());
 
-    v->addSpacing(8);
-    v->addWidget(sectionTitle("Engine output"));
-    engineOutput_ = new QPlainTextEdit;
-    engineOutput_->setReadOnly(true);
-    engineOutput_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    engineOutput_->setPlaceholderText("No engine running.");
-    v->addWidget(engineOutput_, 2);
+    auto *enginePart = new QWidget;
+    auto *ev = new QVBoxLayout(enginePart);
+    ev->setContentsMargins(0, 4, 0, 0);
+    ev->addWidget(sectionTitle("Engine output"));
+    noEngineLabel_ = new QLabel("No engine in this game.");
+    noEngineLabel_->setStyleSheet("color: #a8a8a8;");
+    ev->addWidget(noEngineLabel_);
+    for (Color c : {White, Black}) {
+        engineOutput_[c] = new EngineOutputWidget;
+        ev->addWidget(engineOutput_[c], 1);
+    }
+
+    auto *split = new QSplitter(Qt::Vertical);
+    split->addWidget(movesPart);
+    split->addWidget(enginePart);
+    split->setStretchFactor(0, 1);
+    split->setStretchFactor(1, 1);
+    split->setSizes({300, 400});  // engine lines need the room more than the move list
+    split->setChildrenCollapsible(false);
+    v->addWidget(split, 1);
     return panel;
 }
 
@@ -226,7 +230,7 @@ QWidget *MainWindow::createNavigationBar()
     button("◀", "Previous move (Left)", [this] { controller_->setViewPly(controller_->viewPly() - 1); });
     button("▶", "Next move (Right)", [this] { controller_->setViewPly(controller_->viewPly() + 1); });
     button("⏭", "Last position (End)", [this] { controller_->setViewPly(controller_->game().plyCount()); });
-    button("⇅", "Flip board (Ctrl+F)", [this] { board_->flip(); });
+    button("⇅", "Flip board (Ctrl+F)", [this] { setFlipped(!board_->isFlipped()); });
     return bar;
 }
 
@@ -250,7 +254,8 @@ void MainWindow::createMenus()
     engines->addAction("&Manage engines...")->setEnabled(false);
 
     QMenu *view = menuBar()->addMenu("&View");
-    view->addAction("&Flip board", QKeySequence(Qt::CTRL | Qt::Key_F), board_, &BoardWidget::flip);
+    view->addAction("&Flip board", QKeySequence(Qt::CTRL | Qt::Key_F), this,
+                    [this] { setFlipped(!board_->isFlipped()); });
     view->addSeparator();
     QAction *side = view->addAction("&Side panel");
     side->setCheckable(true);
@@ -280,6 +285,7 @@ void MainWindow::refreshView()
     board_->setLastMove(ply > 0 ? game.moves()[ply - 1].move : Move());
     board_->setAllowedMoves(controller_->humanMoves());
     moveList_->setCurrentPly(ply);
+    evalBar_->setEvaluation(evaluationAt(ply));
 
     updateClocks();
 
@@ -310,44 +316,61 @@ void MainWindow::showNewGameDialog()
     NewGameDialog dlg(engineStore_.engines(), this);
     if (dlg.exec() != QDialog::Accepted)
         return;
-    engineLines_ = {};
-    engineOutput_->clear();
-    debugLog_->clear();
-    board_->setFlipped(dlg.viewerColor() == Black);
-    controller_->newGame(dlg.setup());
+    startGame(dlg.setup(), dlg.viewerColor());
+}
+
+void MainWindow::startGame(const GameSetup &setup, Color viewer)
+{
+    debug_->clear();
+    setFlipped(viewer == Black);
+    controller_->newGame(setup);
+    // One output panel per engine; none for human players.
+    bool any = false;
+    for (Color c : {White, Black}) {
+        const bool engine = !setup.isHuman(c);
+        engineOutput_[c]->setVisible(engine);
+        if (engine)
+            engineOutput_[c]->setEngine(setup.engines[c]->name, c);
+        any |= engine;
+    }
+    noEngineLabel_->setVisible(!any);
+}
+
+void MainWindow::setFlipped(bool flipped)
+{
+    board_->setFlipped(flipped);
+    evalBar_->setFlipped(flipped);
+    clockLayout_->removeWidget(whiteClock_);
+    clockLayout_->removeWidget(blackClock_);
+    clockLayout_->addWidget(flipped ? whiteClock_ : blackClock_);
+    clockLayout_->addWidget(flipped ? blackClock_ : whiteClock_);
+}
+
+std::optional<Evaluation> MainWindow::evaluationAt(int ply) const
+{
+    // Live position: the running search. Otherwise the search behind the last engine
+    // move up to this ply (a human reply does not erase the engine's verdict).
+    if (controller_->isAtLatestPly())
+        if (auto info = controller_->currentInfo())
+            return Evaluation::fromInfo(*info, controller_->game().position().sideToMove());
+    for (int p = ply; p >= 1 && p >= ply - 1; --p)
+        if (auto info = controller_->moveInfo(p))
+            return Evaluation::fromInfo(*info, controller_->game().positionAt(p - 1).sideToMove());
+    return std::nullopt;
 }
 
 void MainWindow::onEngineInfo(int side, const SearchInfo &info)
 {
-    // Only full search results; "info string" and currmove-only lines are skipped.
-    if (info.depth < 0 || info.pv.isEmpty())
-        return;
-    const Color c = Color(side);
-    QString line = QStringLiteral("%1  depth %2  %3  nodes %4\n  %5")
-                       .arg(controller_->playerName(c))
-                       .arg(info.depth)
-                       .arg(formatScore(info, c))
-                       .arg(formatNodes(info.nodes))
-                       .arg(pvToSan(controller_->game().position(), info.pv));
-    engineLines_[c] = line;
-    QStringList shown;
-    for (Color s : {White, Black})
-        if (!engineLines_[s].isEmpty())
-            shown << engineLines_[s];
-    engineOutput_->setPlainText(shown.join("\n\n"));
-}
-
-void MainWindow::onEngineLine(const QString &engine, bool sent, const QString &line)
-{
-    debugLog_->appendPlainText(QStringLiteral("%1  %2 %3  %4")
-                                   .arg(QTime::currentTime().toString("HH:mm:ss.zzz"),
-                                        sent ? QStringLiteral(">") : QStringLiteral("<"), engine, line));
+    const Game &game = controller_->game();
+    engineOutput_[side]->addInfo(info, game.position(), game.plyCount());
+    if (controller_->isAtLatestPly() && info.hasScore && !info.pv.isEmpty())
+        evalBar_->setEvaluation(Evaluation::fromInfo(info, Color(side)));
 }
 
 void MainWindow::showMessage(const QString &text)
 {
     statusBar()->showMessage(text, 10000);
-    debugLog_->appendPlainText(QStringLiteral("%1  !! %2").arg(QTime::currentTime().toString("HH:mm:ss.zzz"), text));
+    debug_->addMessage(text);
 }
 
 void MainWindow::showAbout()

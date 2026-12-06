@@ -31,6 +31,9 @@ qt_add_library(verxgine_ui STATIC
     src/ui/theme.h src/ui/theme.cpp
     src/ui/boardwidget.h src/ui/boardwidget.cpp
     src/ui/movelistwidget.h src/ui/movelistwidget.cpp
+    src/ui/evalbar.h src/ui/evalbar.cpp
+    src/ui/engineoutputwidget.h src/ui/engineoutputwidget.cpp
+    src/ui/enginedebugwidget.h src/ui/enginedebugwidget.cpp
     src/ui/newgamedialog.h src/ui/newgamedialog.cpp
     src/ui/mainwindow.h src/ui/mainwindow.cpp
 )

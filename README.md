@@ -38,7 +38,17 @@ in `~/.config/verxgine/VerXgine.conf`.
 
 An engine loses the game if it plays an illegal move, crashes, runs out of time,
 or (with a fixed time per move) does not answer within the move time + 5 s.
-Raw UCI traffic is shown in the Engine debug panel (Ctrl+D).
+VerXhess is preloaded with Threads 4 and Hash 512.
+
+While a game runs you see:
+- an **eval bar** left of the board (White's view; the orange line marks equal,
+  the white part grows when White is better). Browsing back shows the evaluation
+  of that moment;
+- **engine output** per engine: depth, eval, time, nodes and the main line in SAN
+  (hover a line to see it in full);
+- the **engine debug** panel (Ctrl+D) with every raw UCI line: `>` sent to the
+  engine (cyan), `<` received, stderr in orange, problems in red. `W`/`B` tells two
+  copies of the same engine apart; "Hide info lines" leaves just the protocol.
 
 ## Controls
 
@@ -54,7 +64,7 @@ Raw UCI traffic is shown in the Engine debug panel (Ctrl+D).
 2. Rules module + perft tests ✔
 3. You vs You with click and drag moves ✔
 4. UCI engines, You vs Engine ✔
-5. Engine vs Engine, clocks, eval bar, engine output, debug panel
+5. Engine vs Engine, clocks, eval bar, engine output, debug panel ✔
 6. Engine manager with options
 7. Anarchy mode
 8. PGN save/load, FEN copy/paste, polish

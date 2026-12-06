@@ -30,8 +30,7 @@ NewGameDialog::NewGameDialog(const QList<EngineConfig> &engines, QWidget *parent
     auto *modeLayout = new QVBoxLayout(modeBox);
     hvh_ = new QRadioButton("You vs You  (two players, one board)");
     hve_ = new QRadioButton("You vs Engine");
-    eve_ = new QRadioButton("Engine vs Engine  (milestone 5)");
-    eve_->setEnabled(false);
+    eve_ = new QRadioButton("Engine vs Engine  (you watch)");
     auto *modes = new QButtonGroup(this);
     for (QRadioButton *b : {hvh_, hve_, eve_}) {
         modes->addButton(b);

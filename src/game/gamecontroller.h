@@ -60,6 +60,12 @@ public:
     qint64 remainingMs(chess::Color c) const;  // live clock value
     bool isClockRunning(chess::Color c) const;
 
+    // The engine's last search info for the move that led to `ply` (1 = first move);
+    // empty for human moves. Used for the eval bar while browsing, and PGN comments.
+    std::optional<SearchInfo> moveInfo(int ply) const;
+    // The engine's latest info for the search in progress.
+    std::optional<SearchInfo> currentInfo() const;
+
     // "White to move", "1-0 · White wins by checkmate", ...
     QString statusText() const;
 
@@ -69,7 +75,7 @@ signals:
     void gameOver();
     void engineInfo(chess::Color side, const SearchInfo &info);
     // Raw UCI traffic for the debug panel; `sent` is true for GUI -> engine.
-    void engineLine(const QString &engine, bool sent, const QString &line);
+    void engineLine(chess::Color side, const QString &engine, bool sent, const QString &line);
     void message(const QString &text);  // problems worth telling the user about
 
 private:
@@ -96,6 +102,8 @@ private:
     bool startingEngines_ = false;
     int viewPly_ = 0;
 
+    std::vector<std::optional<SearchInfo>> moveInfo_;  // parallel to game_.moves()
+    std::optional<SearchInfo> searchInfo_;              // the running search's latest scored line
     std::array<qint64, 2> remaining_{};
     QElapsedTimer turnTimer_;
     bool clockRunning_ = false;

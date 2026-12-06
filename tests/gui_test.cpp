@@ -3,6 +3,8 @@
 // Set VERXGINE_SHOT_DIR=/some/dir to also save screenshots of interesting states.
 #include "game/gamecontroller.h"
 #include "ui/boardwidget.h"
+#include "ui/enginedebugwidget.h"
+#include "ui/evalbar.h"
 #include "ui/mainwindow.h"
 #include "ui/newgamedialog.h"
 #include "ui/theme.h"
@@ -270,6 +272,43 @@ private slots:
         auto *debug = w.findChild<QPlainTextEdit *>();
         QVERIFY(debug);
         shot("enginegame", &w);
+    }
+
+    void engineVsEngineWindow()
+    {
+        std::optional<EngineConfig> vx, sf;
+        for (const EngineConfig &e : EngineStore::detectDefaults()) {
+            if (e.name == "VerXhess") vx = e;
+            if (e.name == "Stockfish") sf = e;
+        }
+        if (!vx || !sf)
+            QSKIP("needs VerXhess and Stockfish");
+        QTemporaryDir tmp;
+        MainWindow w(tmp.filePath("engines.json"));
+        w.resize(1280, 860);
+        w.show();
+        GameSetup s;
+        s.engines[White] = vx;
+        s.engines[Black] = sf;
+        s.timeControl = TimeControl::clock(30000, 100);
+        w.startGame(s, White);
+        GameController *c = w.controller();
+        QTRY_VERIFY_WITH_TIMEOUT(c->game().plyCount() >= 12 || c->game().isOver(), 40000);
+        QTest::qWait(300);  // let the debug panel flush
+        shot("eve", &w);
+
+        auto *debug = w.findChild<EngineDebugWidget *>();
+        QVERIFY(debug);
+        const QString log = debug->plainText();
+        QVERIFY(log.contains("> W VerXhess  go wtime"));
+        QVERIFY(log.contains("< B Stockfish  bestmove"));
+
+        // Browsing back shows the evaluation of that moment, not the live one.
+        c->setViewPly(6);
+        w.setFlipped(true);
+        QTest::qWait(50);
+        shot("eve_flipped_browsing", &w);
+        c->stopGame();
     }
 
     void mainWindowScreenshot()

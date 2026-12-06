@@ -43,7 +43,7 @@ void drawFrame(QPainter &p, const QRect &r, const QColor &color, int width)
 BoardWidget::BoardWidget(QWidget *parent) : QWidget(parent)
 {
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    setMinimumSize(240, 240);
+    setMinimumSize(64, 64);
     for (Color c : {White, Black})
         for (PieceType t : {Pawn, Knight, Bishop, Rook, Queen, King}) {
             Piece p = makePiece(c, t);

@@ -1,20 +1,25 @@
 // Main window: board in the center, game info on the right, engine debug at the bottom.
 #pragma once
 
+#include "game/gamecontroller.h"
+#include "ui/evalbar.h"
 #include "uci/engineconfig.h"
 #include "uci/uciengine.h"
 
 #include <QMainWindow>
 
 #include <array>
+#include <optional>
 
 class BoardWidget;
-class GameController;
+class EngineDebugWidget;
+class EngineOutputWidget;
 class MoveListWidget;
 class QDockWidget;
 class QLabel;
 class QPlainTextEdit;
 class QTimer;
+class QVBoxLayout;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -24,6 +29,9 @@ public:
                         QWidget *parent = nullptr);
 
     GameController *controller() const { return controller_; }
+    // Starts a game the way the New game dialog does (also sets up the panels).
+    void startGame(const GameSetup &setup, chess::Color viewer);
+    void setFlipped(bool flipped);  // board, eval bar and clock order together
 
 private:
     void createMenus();
@@ -31,12 +39,12 @@ private:
     QWidget *createNavigationBar();
     void showAbout();
     void showNewGameDialog();
+    std::optional<Evaluation> evaluationAt(int ply) const;
 
     void onMovesChanged();
     void refreshView();
     void updateClocks();
     void onEngineInfo(int side, const SearchInfo &info);
-    void onEngineLine(const QString &engine, bool sent, const QString &line);
     void showMessage(const QString &text);
 
     EngineStore engineStore_;
@@ -47,9 +55,11 @@ private:
     QLabel *blackClock_ = nullptr;
     QLabel *statusLabel_ = nullptr;
     MoveListWidget *moveList_ = nullptr;
-    QPlainTextEdit *engineOutput_ = nullptr;
+    QVBoxLayout *clockLayout_ = nullptr;
+    EvalBar *evalBar_ = nullptr;
+    std::array<EngineOutputWidget *, 2> engineOutput_{};
+    QLabel *noEngineLabel_ = nullptr;
     QDockWidget *debugDock_ = nullptr;
-    QPlainTextEdit *debugLog_ = nullptr;
+    EngineDebugWidget *debug_ = nullptr;
     QTimer *clockTimer_ = nullptr;
-    std::array<QString, 2> engineLines_;  // latest summary per color
 };
