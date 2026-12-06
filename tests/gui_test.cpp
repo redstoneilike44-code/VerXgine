@@ -177,6 +177,42 @@ private slots:
         QCOMPARE(lastSan(), QString("Nf3"));
     }
 
+    // Last move: translucent yellow over both squares, no frame, grey showing through.
+    void lastMoveHighlight()
+    {
+        drag("g1", "f3");  // g1 is a dark square, f3 a light one
+        QImage img = board->grab().toImage();
+        auto blend = [](const QColor &square) {
+            const QColor &t = theme::LastMove;
+            qreal a = t.alphaF();
+            return QColor(qRound(t.red() * a + square.red() * (1 - a)),
+                          qRound(t.green() * a + square.green() * (1 - a)),
+                          qRound(t.blue() * a + square.blue() * (1 - a)));
+        };
+        auto near = [](QColor a, QColor b) {
+            return qAbs(a.red() - b.red()) <= 3 && qAbs(a.green() - b.green()) <= 3
+                && qAbs(a.blue() - b.blue()) <= 3;
+        };
+        auto pixel = [&](const char *square, int dx, int dy) {
+            QPoint c = center(square);
+            return img.pixelColor(c.x() - 25 + dx, c.y() - 25 + dy);
+        };
+        const QColor dark = blend(theme::DarkSquare), light = blend(theme::LightSquare);
+        QVERIFY(dark != light);  // the square colors still show through
+        // Corner pixels (where a frame would be) and inner pixels must both be the tint.
+        for (auto [dx, dy] : {std::pair{1, 1}, {5, 5}, {48, 48}, {10, 40}}) {
+            QVERIFY2(near(pixel("g1", dx, dy), dark), qPrintable(pixel("g1", dx, dy).name()));
+            QVERIFY2(near(pixel("f3", dx, dy), light), qPrintable(pixel("f3", dx, dy).name()));
+        }
+        // Other squares keep their plain colors.
+        QVERIFY(near(pixel("f4", 5, 5), theme::DarkSquare));
+        QVERIFY(near(pixel("g3", 5, 5), theme::DarkSquare));
+        QVERIFY(near(pixel("d3", 5, 5), theme::LightSquare));
+        QVERIFY(near(pixel("g4", 5, 5), theme::LightSquare));
+        QVERIFY(near(pixel("h3", 5, 5), theme::LightSquare));
+        shot("lastmove", board);
+    }
+
     void mainWindowScreenshot()
     {
         MainWindow w;

@@ -18,7 +18,10 @@ inline const QColor TextDim{0xa8, 0xa8, 0xa8};
 inline const QColor LightSquare{0xdc, 0xdc, 0xdc};
 inline const QColor DarkSquare{0x8e, 0x8e, 0x8e};
 
-inline const QColor Cyan{0x00, 0xe5, 0xff};    // last move, legal move dots
+inline const QColor Cyan{0x00, 0xe5, 0xff};    // legal move dots, drop target
+// Last move: a translucent yellow tint, as on Lichess and chess.com. The square's
+// own light/dark grey shows through, so the board pattern stays readable.
+inline const QColor LastMove{0xf6, 0xf6, 0x69, 128};
 inline const QColor Red{0xff, 0x3b, 0x3b};     // check, illegal moves
 inline const QColor Orange{0xff, 0x9f, 0x1a};  // selected piece
 inline const QColor Yellow{0xff, 0xe0, 0x3d};  // running clock

@@ -281,10 +281,8 @@ void BoardWidget::paintEvent(QPaintEvent *)
         bool light = (fileOf(s) + rankOf(s)) % 2 == 1;
         painter.fillRect(r, light ? theme::LightSquare : theme::DarkSquare);
 
-        if (!lastMove_.isNull() && (s == lastMove_.from || s == lastMove_.to)) {
-            painter.fillRect(r, withAlpha(theme::Cyan, 90));
-            drawFrame(painter, r, theme::Cyan, frame);
-        }
+        if (!lastMove_.isNull() && (s == lastMove_.from || s == lastMove_.to))
+            painter.fillRect(r, theme::LastMove);
         if (s == selected_) {
             painter.fillRect(r, withAlpha(theme::Orange, 110));
         }
