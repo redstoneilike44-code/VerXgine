@@ -108,6 +108,22 @@ VerXhess's `ShowTree` option (other engines don't have it and send no tree).
 - An engine that does not answer `stop` within a second is restarted
   automatically (in games too); the debug panel says so.
 
+## Matches
+
+- **Game → New match** (Ctrl+Shift+N): two engines, the number of games, a time
+  control (`1+0.1` = 1 minute plus 0.1 s a move, or `0.5s/move`) and, if you
+  like, an opening file in EPD or FEN format, one position per line
+  (for example VerXhess's `tools/openings.epd`).
+- **Colors alternate** every game. With openings, each one is played twice,
+  once with each engine as White; an even number of games keeps that fair.
+- The **Match** panel shows the running score from engine A's view (wins, draws,
+  losses), the **Elo difference with a 95 % margin**, the **LOS** (likelihood
+  that A really is stronger) and one row per game.
+- Every game is saved (Game → Save games automatically) with
+  `[Event "VerXgine match"]` and its round number.
+- **Game → Stop match**, Stop game, a new game or loading a PGN ends the
+  match; the interrupted game does not count.
+
 ## Arrows and marks
 
 - **Right-drag** from one square to another draws an arrow; a **right click**
@@ -216,7 +232,7 @@ Game → Open saved games lists them; Game → Save games automatically turns it
 7. Anarchy mode ✔
 8. PGN save/load, FEN copy/paste, polish ✔
 9. Extras: search tree panel ✔, sounds ✔, piece sets and board themes ✔, animation ✔,
-   arrows ✔, analysis mode ✔, matches, opening names, take back
+   arrows ✔, analysis mode ✔, matches ✔, opening names, take back
 
 ## Layout
 

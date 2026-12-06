@@ -25,6 +25,8 @@ struct GameSetup {
     std::array<std::optional<EngineConfig>, 2> engines;
     TimeControl timeControl;
     bool anarchy = false;
+    // PGN tags; empty: "VerXgine game" and "-".
+    QString event, round;
 
     bool isHuman(chess::Color c) const { return !engines[c].has_value(); }
 };

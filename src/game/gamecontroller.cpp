@@ -530,10 +530,10 @@ PgnGame GameController::toPgn() const
     pgn.game = game_;
     // No host or user names: a PGN gets shared, and "Human" says enough.
     auto name = [&](Color c) { return setup_.isHuman(c) ? std::string("Human") : setup_.engines[c]->name.toStdString(); };
-    pgn.setTag("Event", "VerXgine game");
+    pgn.setTag("Event", setup_.event.isEmpty() ? std::string("VerXgine game") : setup_.event.toStdString());
     pgn.setTag("Site", "VerXgine");
     pgn.setTag("Date", startTime_.date().toString("yyyy.MM.dd").toStdString());
-    pgn.setTag("Round", "-");
+    pgn.setTag("Round", setup_.round.isEmpty() ? std::string("-") : setup_.round.toStdString());
     pgn.setTag("White", name(White));
     pgn.setTag("Black", name(Black));
     const TimeControl &tc = setup_.timeControl;

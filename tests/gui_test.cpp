@@ -8,6 +8,8 @@
 #include "ui/enginemanagerdialog.h"
 #include "ui/evalbar.h"
 #include "ui/engineoutputwidget.h"
+#include "ui/matchdialog.h"
+#include "ui/matchwidget.h"
 #include "ui/mainwindow.h"
 #include "ui/newgamedialog.h"
 #include "audio/soundplayer.h"
@@ -423,6 +425,95 @@ private slots:
         QVERIFY(w.isAnalyzing());
         toggle->setChecked(false);
         QVERIFY(!w.isAnalyzing());
+    }
+
+    // "Steady" plays 1.Nf3 when it has White; "Wild" always answers with an
+    // illegal move and so loses at once. Both are saved as the engines in `json`.
+    static void writeMatchEngines(const QTemporaryDir &tmp, const QString &json)
+    {
+        auto write = [&](const QString &name, const char *onGo) {
+            const QString path = tmp.filePath(name + ".sh");
+            QFile f(path);
+            if (!f.open(QIODevice::WriteOnly))
+                qFatal("cannot write %s", qPrintable(path));
+            f.write(QByteArray("#!/bin/bash\n"
+                               "while read -r cmd rest; do case \"$cmd\" in\n"
+                               "  uci) echo 'id name ") + name.toUtf8() + "'; echo uciok ;;\n"
+                               "  isready) echo readyok ;;\n"
+                               "  go) " + onGo + " ;;\n"
+                               "  quit) exit 0 ;;\n"
+                               "esac; done\n");
+            f.close();
+            f.setPermissions(f.permissions() | QFileDevice::ExeOwner);
+            return EngineConfig{name, path, {}, {}, {}};
+        };
+        EngineStore store(json);
+        store.engines() = {write("Steady", "echo 'bestmove g1f3'"), write("Wild", "echo 'bestmove a1a8'"),
+                           write("Sleeper", ":")};  // never moves
+        QVERIFY(store.save());
+    }
+
+    void matchBetweenTwoEngines()
+    {
+        QTemporaryDir tmp;
+        const QString json = tmp.filePath("engines.json");
+        writeMatchEngines(tmp, json);
+        QFile epd(tmp.filePath("openings.epd"));
+        QVERIFY(epd.open(QIODevice::WriteOnly));
+        epd.write("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -\n"
+                  "rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -\n");
+        epd.close();
+        MainWindow w(json);
+        w.setMatchPause(0);
+        // The dialog, filled in as a user would.
+        EngineStore store(json);
+        QVERIFY(store.load());
+        MatchDialog dlg(store.engines());
+        dlg.setValues(0, 1, 4, "0.1s/move", epd.fileName());
+        dlg.accept();
+        QCOMPARE(dlg.result(), int(QDialog::Accepted));
+        const MatchSetup ms = dlg.setup();
+        QCOMPARE(int(ms.openings.size()), 2);
+        QCOMPARE(ms.timeControl.type, TimeControl::Type::MoveTime);
+
+        w.startMatch(ms);
+        QVERIFY(w.isMatchRunning());
+        QVERIFY(!w.matchDock()->isHidden());
+        QTRY_VERIFY_WITH_TIMEOUT(!w.isMatchRunning(), 20000);
+        const Match &m = *w.match();
+        QCOMPARE(m.played(), 4);
+        // Steady wins every game: as White after 1.Nf3 Wild's illegal reply, as Black at once.
+        QCOMPARE(m.wins(), 4);
+        for (int g = 0; g < 4; ++g) {
+            QCOMPARE(m.records()[g].white, g % 2);
+            QCOMPARE(m.records()[g].opening, g / 2);
+            QCOMPARE(m.records()[g].termination, Termination::IllegalMove);
+        }
+        QCOMPARE(w.matchWidget()->rowCount(), 4);
+        QVERIFY(w.matchWidget()->scoreText().contains("+4"));
+        shot("match", &w);
+        // Every game was saved, tagged with the match and its round.
+        QFile saved(w.autoSavePath());
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        const QString pgn = QString::fromUtf8(saved.readAll());
+        QCOMPARE(pgn.count("[Event \"VerXgine match\"]"), 4);
+        QVERIFY(pgn.contains("[Round \"4\"]"));
+        QVERIFY(pgn.contains("[White \"Wild\"]"));
+
+        // Stopping a game ends the match; the stopped game does not count.
+        MatchSetup slow = ms;
+        slow.engines = {store.engines()[2], store.engines()[0]};  // Sleeper thinks forever as White
+        slow.openings.clear();
+        w.startMatch(slow);
+        QTRY_VERIFY_WITH_TIMEOUT(w.controller()->isRunning() && !w.controller()->isStartingEngines(), 5000);
+        w.controller()->stopGame();
+        QVERIFY(!w.isMatchRunning());
+        QCOMPARE(w.match()->played(), 0);
+        // Starting another game also ends a match.
+        w.startMatch(slow);
+        QVERIFY(w.isMatchRunning());
+        w.startGame(GameSetup(), White);
+        QVERIFY(!w.isMatchRunning());
     }
 
     void anarchyBoard()

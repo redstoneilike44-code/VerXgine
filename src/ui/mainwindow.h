@@ -4,6 +4,7 @@
 #include "game/gamecontroller.h"
 #include "ui/evalbar.h"
 #include "game/analyzer.h"
+#include "game/match.h"
 #include "uci/engineconfig.h"
 #include "uci/uciengine.h"
 
@@ -67,6 +68,15 @@ public:
     std::optional<EngineConfig> analysisEngine() const;
     void chooseAnalysisEngine(const QString &name);
 
+    // Game -> New match: plays the games one after another (Game -> Stop match ends it).
+    void startMatch(const MatchSetup &setup);
+    void stopMatch(const QString &why);
+    bool isMatchRunning() const { return matchRunning_; }
+    const std::optional<Match> &match() const { return match_; }
+    class MatchWidget *matchWidget() const { return matchWidget_; }
+    QDockWidget *matchDock() const { return matchDock_; }
+    void setMatchPause(int ms) { matchPauseMs_ = ms; }  // between games; tests use 0
+
 protected:
     void closeEvent(QCloseEvent *e) override;
     void dragEnterEvent(QDragEnterEvent *e) override;
@@ -99,6 +109,10 @@ private:
     bool engineIsPlaying() const;
     void onAnalysisInfo(const SearchInfo &info);
     void fillAnalysisEngineMenu(class QMenu *menu);
+    void showMatchDialog();
+    void startNextMatchGame();
+    void onMatchGameOver();
+    void updateMatchPanel(const QString &state = {});
 
     EngineStore engineStore_;
     GameController *controller_ = nullptr;
@@ -132,4 +146,14 @@ private:
     std::optional<Evaluation> analysisEval_;  // for the analyzed position, newest
     int analysisEvalId_ = -1;                 // the analyzer search it belongs to
     bool analysisTreeOn_ = false;             // the analysis engine was started with ShowTree
+
+    std::optional<Match> match_;
+    bool matchRunning_ = false;
+    bool matchGameRunning_ = false;   // the game on the board belongs to the match
+    bool startingMatchGame_ = false;  // startGame() called by the match itself
+    int matchGeneration_ = 0;         // a scheduled next game checks it is still this match
+    int matchPauseMs_ = 1500;         // a moment to see the final position
+    QDockWidget *matchDock_ = nullptr;
+    class MatchWidget *matchWidget_ = nullptr;
+    QAction *stopMatchAction_ = nullptr;
 };

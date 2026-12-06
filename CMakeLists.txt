@@ -37,6 +37,9 @@ qt_add_library(verxgine_ui STATIC
     src/ui/searchtreewidget.h src/ui/searchtreewidget.cpp
     src/ui/pieceset.h src/ui/pieceset.cpp
     src/game/analyzer.h src/game/analyzer.cpp
+    src/game/match.h src/game/match.cpp
+    src/ui/matchdialog.h src/ui/matchdialog.cpp
+    src/ui/matchwidget.h src/ui/matchwidget.cpp
     src/ui/boardtheme.h src/ui/boardtheme.cpp
     src/uci/searchtree.h src/uci/searchtree.cpp
     src/audio/soundsynth.h src/audio/soundsynth.cpp

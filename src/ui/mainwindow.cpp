@@ -8,6 +8,8 @@
 #include "ui/evalbar.h"
 #include "ui/movelistwidget.h"
 #include "ui/newgamedialog.h"
+#include "ui/matchdialog.h"
+#include "ui/matchwidget.h"
 #include "ui/searchtreewidget.h"
 #include "ui/theme.h"
 
@@ -205,6 +207,15 @@ MainWindow::MainWindow(const QString &engineStorePath, QWidget *parent)
     addDockWidget(Qt::RightDockWidgetArea, treeDock_);
     treeDock_->hide();
 
+    // Match: shown when a match starts, next to the engine debug panel.
+    matchWidget_ = new MatchWidget;
+    matchDock_ = new QDockWidget("Match", this);
+    matchDock_->setObjectName("match");
+    matchDock_->setWidget(matchWidget_);
+    addDockWidget(Qt::BottomDockWidgetArea, matchDock_);
+    tabifyDockWidget(debugDock_, matchDock_);
+    matchDock_->hide();
+
     {
         QSettings look;
         board_->setPieceSet(PieceSet::byId(look.value("look/pieces", PieceSet::DefaultId).toString()));
@@ -217,6 +228,7 @@ MainWindow::MainWindow(const QString &engineStorePath, QWidget *parent)
     restoreGeometry(st.value("window/geometry").toByteArray());
     restoreState(st.value("window/state").toByteArray());
     connect(controller_, &GameController::gameOver, this, &MainWindow::autoSave);
+    connect(controller_, &GameController::gameOver, this, &MainWindow::onMatchGameOver);  // after saving
     connect(controller_, &GameController::gameOver, this, [this] {
         if (controller_->game().termination() == Termination::Adjourned)
             return;  // "Stop game" is not an ending
@@ -388,6 +400,13 @@ void MainWindow::createMenus()
     game->addAction("&New game...", QKeySequence::New, this, &MainWindow::showNewGameDialog);
     game->addAction("S&top game", QKeySequence(Qt::CTRL | Qt::Key_Period), controller_,
                     &GameController::stopGame);
+    game->addAction("New &match...", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N), this,
+                    &MainWindow::showMatchDialog);
+    stopMatchAction_ = game->addAction("Stop matc&h", this, [this] {
+        stopMatch("Match stopped.");
+        controller_->stopGame();
+    });
+    stopMatchAction_->setEnabled(false);
     game->addSeparator();
     game->addAction("&Save PGN...", QKeySequence::Save, this, &MainWindow::savePgn);
     game->addAction("Cop&y PGN", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C), this, [this] {
@@ -589,6 +608,8 @@ void MainWindow::refreshView()
     QString status = controller_->statusText();
     if (isAnalyzing())
         status += "   · Analysis: " + analyzer_->engineName();
+    if (matchRunning_ && match_)
+        status += QStringLiteral("   · Match game %1 of %2").arg(match_->played() + 1).arg(match_->setup().games);
     if (!controller_->isAtLatestPly())
         status += QStringLiteral("   (viewing move %1 of %2)").arg(ply).arg(game.plyCount());
     statusLabel_->setText(status);
@@ -634,6 +655,8 @@ void MainWindow::startGame(const GameSetup &setup, Color viewer)
     debug_->clear();
     tree_->clear();
     shownPly_ = -1;
+    if (matchRunning_ && !startingMatchGame_)
+        stopMatch("Match stopped: another game was started.");
     setFlipped(viewer == Black);
     if (isAnalyzing() && (!setup.isHuman(White) || !setup.isHuman(Black))) {
         setAnalysis(false);
@@ -651,6 +674,89 @@ void MainWindow::startGame(const GameSetup &setup, Color viewer)
         any |= engine;
     }
     noEngineLabel_->setVisible(!any && !isAnalyzing());
+}
+
+void MainWindow::showMatchDialog()
+{
+    MatchDialog dlg(engineStore_.engines(), this);
+    if (dlg.exec() == QDialog::Accepted)
+        startMatch(dlg.setup());
+}
+
+void MainWindow::startMatch(const MatchSetup &setup)
+{
+    if (matchRunning_)
+        stopMatch("Match stopped: a new match was started.");
+    match_.emplace(setup);
+    matchRunning_ = true;
+    ++matchGeneration_;
+    stopMatchAction_->setEnabled(true);
+    matchDock_->show();
+    matchDock_->raise();
+    startNextMatchGame();
+}
+
+void MainWindow::stopMatch(const QString &why)
+{
+    if (!matchRunning_)
+        return;
+    matchRunning_ = false;
+    matchGameRunning_ = false;
+    ++matchGeneration_;
+    stopMatchAction_->setEnabled(false);
+    updateMatchPanel(why);
+    showMessage(why);
+    refreshView();
+}
+
+void MainWindow::startNextMatchGame()
+{
+    if (!matchRunning_ || !match_ || match_->isFinished())
+        return;
+    startingMatchGame_ = true;
+    matchGameRunning_ = true;
+    startGame(match_->nextGame(), White);
+    startingMatchGame_ = false;
+    updateMatchPanel();
+    refreshView();
+}
+
+void MainWindow::onMatchGameOver()
+{
+    if (!matchRunning_ || !matchGameRunning_ || !match_)
+        return;
+    matchGameRunning_ = false;
+    const Game &g = controller_->game();
+    if (g.result() == Result::Unfinished) {
+        stopMatch(QStringLiteral("Match stopped after %1 of %2 games.").arg(match_->played()).arg(match_->setup().games));
+        return;
+    }
+    match_->record(g.result(), g.termination(), g.plyCount());
+    if (match_->isFinished()) {
+        matchRunning_ = false;
+        stopMatchAction_->setEnabled(false);
+        const QString summary = QStringLiteral("Match over: %1 %2 - %3 %4 (+%5 =%6 -%7), Elo %8")
+                                    .arg(match_->name(0)).arg(match_->points())
+                                    .arg(match_->played() - match_->points()).arg(match_->name(1))
+                                    .arg(match_->wins()).arg(match_->draws()).arg(match_->losses())
+                                    .arg(match_->elo().text());
+        updateMatchPanel(summary);
+        showMessage(summary);
+        refreshView();
+        return;
+    }
+    updateMatchPanel(QStringLiteral("Next game in a moment (%1 of %2 played)").arg(match_->played()).arg(match_->setup().games));
+    const int generation = matchGeneration_;
+    QTimer::singleShot(matchPauseMs_, this, [this, generation] {
+        if (generation == matchGeneration_)
+            startNextMatchGame();
+    });
+}
+
+void MainWindow::updateMatchPanel(const QString &state)
+{
+    if (match_)
+        matchWidget_->show(*match_, matchGameRunning_, state);
 }
 
 bool MainWindow::engineIsPlaying() const
@@ -911,6 +1017,8 @@ bool MainWindow::loadPgnFile(const QString &path)
             return false;
         index = int(items.indexOf(item));
     }
+    if (matchRunning_)
+        stopMatch("Match stopped: a game was loaded.");
     shownPly_ = -1;  // before loading: the load itself refreshes the board, without sliding
     controller_->loadGame(games[index]);
     showLoadedGame();
@@ -960,7 +1068,9 @@ bool MainWindow::pasteFen(const QString &text, bool askAnarchy)
 void MainWindow::autoSave()
 {
     const Game &g = controller_->game();
-    if (!autoSaveAction_->isChecked() || controller_->isLoadedGame() || g.plyCount() == 0)
+    // A game without moves is saved only if it has a result (e.g. lost on an illegal first move).
+    if (!autoSaveAction_->isChecked() || controller_->isLoadedGame()
+        || (g.plyCount() == 0 && g.result() == Result::Unfinished))
         return;
     QDir().mkpath(QFileInfo(autoSavePath_).absolutePath());
     QFile f(autoSavePath_);
@@ -1203,6 +1313,7 @@ void MainWindow::showShortcuts()
         {"Ctrl+F", "Flip board"},          {"Ctrl+D", "Engine debug panel"},
         {"Ctrl+T", "Search tree panel (VerXhess)"}, {"Ctrl+M", "Sounds on/off"},
         {"Ctrl+L", "Analyze the shown position (on/off)"},
+        {"Ctrl+Shift+N", "New match between two engines"},
         {"Ctrl+E", "Manage engines"},      {"F1", "This list"},
         {"Ctrl+Q", "Quit"},
     };

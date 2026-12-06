@@ -6,6 +6,7 @@
 #include "game/timecontrol.h"
 #include "uci/engineconfig.h"
 #include "game/analyzer.h"
+#include "game/match.h"
 #include "uci/searchtree.h"
 #include "uci/uciengine.h"
 #include "ui/evalbar.h"
@@ -660,6 +661,75 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(c.game().plyCount(), 5, 10000);
         QCOMPARE(trees, before);  // no more trees once it is off
         c.stopGame();
+    }
+
+    void matchBookkeepingAndElo()
+    {
+        // Elo: 70 % is the textbook +147; an even score is 0; no finite value for 100 %.
+        EloEstimate e = EloEstimate::fromScore(6, 2, 2);
+        QVERIFY(e.valid);
+        QCOMPARE(qRound(e.elo * 10), 1472);
+        QCOMPARE(qRound(e.margin * 10), 2687);
+        QCOMPARE(qRound(e.los * 1000), 921);
+        QCOMPARE(e.text(), QString("+147 ± 269"));
+        e = EloEstimate::fromScore(3, 4, 3);
+        QCOMPARE(qRound(e.elo), 0);
+        QCOMPARE(qRound(e.margin * 10), 1817);
+        QCOMPARE(e.los, 0.5);
+        e = EloEstimate::fromScore(10, 30, 20);
+        QCOMPARE(qRound(e.elo * 10), -585);
+        QCOMPARE(e.text(), QString("-58 ± 63"));  // -58.45
+        QVERIFY(!EloEstimate::fromScore(0, 0, 0).valid);
+        QVERIFY(!EloEstimate::fromScore(5, 0, 0).valid);
+        QCOMPARE(EloEstimate::fromScore(5, 0, 0).text(), QString("—"));
+        QCOMPARE(qRound(EloEstimate::fromScore(5, 0, 0).los * 1000), 987);
+
+        // Openings: EPD opcodes and counters ignored, comments and broken lines skipped.
+        QFile f(tmp.filePath("o.epd"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("# two good ones\n"
+                "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - bm Nf3; id \"open\";\n"
+                "\n"
+                "rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2\n"
+                "not a position\n"
+                "4k3/8/8/8/8/8/8/P3K3 w - -\n");  // a pawn on the first rank
+        f.close();
+        std::vector<Position> openings;
+        QString error;
+        int skipped = 0;
+        QVERIFY(Match::readOpenings(f.fileName(), openings, &error, &skipped));
+        QCOMPARE(int(openings.size()), 2);
+        QCOMPARE(skipped, 2);
+        QVERIFY(!Match::readOpenings(tmp.filePath("missing.epd"), openings, &error));
+        QVERIFY(error.contains("cannot read"));
+
+        // Colors alternate; each opening twice, once per color; same names kept apart.
+        Match::readOpenings(f.fileName(), openings, &error);
+        MatchSetup ms;
+        ms.engines[0] = EngineConfig{"Same", "/bin/true", {}, {}, {}};
+        ms.engines[1] = ms.engines[0];
+        ms.games = 5;
+        ms.openings = openings;
+        Match m(ms);
+        QCOMPARE(m.name(0), QString("Same"));
+        QCOMPARE(m.name(1), QString("Same (2)"));
+        const Result results[] = {Result::WhiteWins, Result::WhiteWins, Result::Draw, Result::BlackWins, Result::WhiteWins};
+        for (int g = 0; g < 5; ++g) {
+            const GameSetup gs = m.nextGame();
+            QCOMPARE(gs.engines[White]->name, g % 2 ? QString("Same (2)") : QString("Same"));
+            QCOMPARE(gs.start.fen(), openings[(g / 2) % 2].fen());
+            QCOMPARE(gs.round, QString::number(g + 1));
+            QCOMPARE(gs.event, QString("VerXgine match"));
+            QVERIFY(!m.record(Result::Unfinished, Termination::Adjourned, 3));  // not counted
+            QVERIFY(m.record(results[g], Termination::Checkmate, 40));
+        }
+        // A: White in games 1, 3, 5 -> won 1, drew 3, won 5; Black in 2 (lost), 4 (won).
+        QCOMPARE(m.wins(), 3);
+        QCOMPARE(m.draws(), 1);
+        QCOMPARE(m.losses(), 1);
+        QCOMPARE(m.points(), 3.5);
+        QVERIFY(m.isFinished());
+        QVERIFY(!m.record(Result::Draw, Termination::Stalemate, 1));
     }
 
     void engineHungOnStopIsRestarted()
