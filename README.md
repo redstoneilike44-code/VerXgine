@@ -91,6 +91,19 @@ VerXhess's `ShowTree` option (other engines don't have it and send no tree).
 - Licenses of the built-in sets, and why other sets were left out:
   [`resources/pieces/README.md`](resources/pieces/README.md).
 
+## Animation
+
+- **Moves slide** to their square (about 0.2 s); a castling rook slides along,
+  and a captured piece fades out. Moves you drag are not animated, since the
+  piece is already where you dropped it.
+- **Browsing** one move forward (→) slides the move in; one move back (←) slides
+  it back, and a captured piece fades in again. Jumps (Home, End, a click in the
+  move list) and new or loaded games just show the position.
+- **Anarchy mode:** a move the rules forbid teleports. The piece shoots across in
+  a bright yellow-white beam with a trail, and a ring bursts where it lands, on
+  top of the red flash of its squares.
+- **View → Animate moves** turns all of this off (remembered).
+
 ## Sounds
 
 - **All sounds are PyChess's recordings** (GPL-3.0-or-later; KDE Knights uses
@@ -177,7 +190,7 @@ Game → Open saved games lists them; Game → Save games automatically turns it
 6. Engine manager with options ✔
 7. Anarchy mode ✔
 8. PGN save/load, FEN copy/paste, polish ✔
-9. Extras: search tree panel ✔, sounds ✔, piece sets and board themes ✔, animation,
+9. Extras: search tree panel ✔, sounds ✔, piece sets and board themes ✔, animation ✔,
    arrows, analysis mode, matches, opening names, take back
 
 ## Layout

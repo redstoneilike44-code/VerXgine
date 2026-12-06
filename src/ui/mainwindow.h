@@ -103,7 +103,8 @@ private:
     QDockWidget *treeDock_ = nullptr;
     SearchTreeWidget *tree_ = nullptr;
     SoundPlayer *sound_ = nullptr;
-    int soundedPlies_ = 0;                  // moves that already made their sound
+    int soundedPlies_ = 0;
+    int shownPly_ = -1;  // ply on the board at the last refresh; -1 = a new game, nothing to animate from                  // moves that already made their sound
     std::array<bool, 2> lowTimeWarned_{};   // the warning sounds once per side and game
     QTimer *clockTimer_ = nullptr;
     QAction *resignAction_ = nullptr;

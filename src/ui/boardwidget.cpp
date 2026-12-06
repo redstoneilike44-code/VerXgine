@@ -7,6 +7,8 @@
 #include <QSvgRenderer>
 #include <QTimer>
 
+#include <cmath>
+
 using namespace chess;
 
 namespace {
@@ -39,6 +41,15 @@ BoardWidget::BoardWidget(QWidget *parent) : QWidget(parent)
     setMinimumSize(64, 64);
     setPieceSet(PieceSet::byId(PieceSet::DefaultId));
     boardTheme_ = BoardTheme::byId(BoardTheme::DefaultId);
+    animTimer_ = new QTimer(this);
+    animTimer_->setInterval(15);
+    connect(animTimer_, &QTimer::timeout, this, [this] {
+        if (anim_ && !frozen_ && animClock_.elapsed() >= anim_->durationMs) {
+            anim_.reset();
+            animTimer_->stop();
+        }
+        update();
+    });
     flashTimer_ = new QTimer(this);
     flashTimer_->setInterval(170);
     connect(flashTimer_, &QTimer::timeout, this, [this] {
@@ -66,6 +77,15 @@ void BoardWidget::flashMove(const Move &m)
 
 void BoardWidget::setPosition(const Position &pos)
 {
+    // The same position again (the window refreshes often): keep the animation running.
+    if (pos.fen() == pos_.fen()) {
+        update();
+        return;
+    }
+    // A new position ends any running animation at once (the next move may already be here).
+    anim_.reset();
+    frozen_.reset();
+    animTimer_->stop();
     pos_ = pos;
     clearSelection();
     promoting_ = false;
@@ -212,8 +232,138 @@ void BoardWidget::clearSelection()
     hover_ = NoSquare;
 }
 
-void BoardWidget::tryMove(Square from, Square to)
+void BoardWidget::setAnimationsEnabled(bool on)
 {
+    animationsEnabled_ = on;
+    if (!on) {
+        anim_.reset();
+        animTimer_->stop();
+        update();
+    }
+}
+
+void BoardWidget::freezeAnimation(double progress)
+{
+    frozen_ = std::clamp(progress, 0.0, 1.0);
+    update();
+}
+
+void BoardWidget::animateMove(const Position &before, const Move &m, bool teleport, bool backwards)
+{
+    const bool dropped = !backwards && m.from == droppedFrom_ && m.to == droppedTo_;
+    droppedFrom_ = droppedTo_ = NoSquare;
+    const Piece moving = before.at(m.from);
+    if (!animationsEnabled_ || dropped || m.isNull() || moving == NoPiece)
+        return;
+    Animation a;
+    a.teleport = teleport;
+    a.durationMs = teleport ? TeleportMs : SlideMs;
+    // The piece as it was before the move: a promoting pawn slides as a pawn and
+    // turns into its new piece when the animation ends. Backwards, it goes to -> from.
+    a.slides.push_back({moving, backwards ? m.to : m.from, backwards ? m.from : m.to});
+    a.hidden.push_back(backwards ? m.from : m.to);
+    // Castling (a legal king move of two files): the rook comes along.
+    if (!teleport && typeOf(moving) == King && std::abs(fileOf(m.to) - fileOf(m.from)) == 2) {
+        const bool kingSide = fileOf(m.to) > fileOf(m.from);
+        const Square rookFrom = makeSquare(kingSide ? 7 : 0, rankOf(m.from));
+        const Square rookTo = makeSquare(kingSide ? 5 : 3, rankOf(m.from));
+        a.slides.push_back({before.at(rookFrom), backwards ? rookTo : rookFrom, backwards ? rookFrom : rookTo});
+        a.hidden.push_back(backwards ? rookFrom : rookTo);
+    }
+    // The captured piece: on the target square, or beside it for en passant.
+    Square captured = m.to;
+    if (!teleport && typeOf(moving) == Pawn && fileOf(m.from) != fileOf(m.to) && before.at(m.to) == NoPiece)
+        captured = makeSquare(fileOf(m.to), rankOf(m.from));
+    if (before.at(captured) != NoPiece && captured != m.from) {
+        a.faded = before.at(captured);
+        a.fadedSquare = captured;
+        a.fadeIn = backwards;
+        if (backwards)
+            a.hidden.push_back(captured);  // fades in instead of standing there from the start
+    }
+    anim_ = a;
+    frozen_.reset();
+    animClock_.start();
+    animTimer_->start();
+    update();
+}
+
+QPointF BoardWidget::squareCenter(Square s) const
+{
+    return QRectF(squareRect(s)).center();
+}
+
+void BoardWidget::paintAnimation(QPainter &painter, int sq)
+{
+    const Animation &a = *anim_;
+    const double t = frozen_ ? *frozen_ : std::min(1.0, animClock_.elapsed() / double(a.durationMs));
+    auto ease = [](double x) { return 1 - std::pow(1 - x, 3); };  // fast start, soft landing
+    auto drawPiece = [&](Piece p, QPointF center, double opacity) {
+        painter.setOpacity(opacity);
+        painter.drawPixmap(QPointF(center.x() - sq / 2.0, center.y() - sq / 2.0), piecePixmap(p, sq));
+        painter.setOpacity(1);
+    };
+
+    // Captured piece: fades out under the arriving piece (or back in when going backwards).
+    if (a.faded != NoPiece) {
+        const double k = a.teleport ? std::min(1.0, t / 0.25) : t;
+        drawPiece(a.faded, squareCenter(a.fadedSquare), a.fadeIn ? k : 1 - k);
+    }
+
+    if (!a.teleport) {
+        for (const Slide &s : a.slides) {
+            const QPointF from = squareCenter(s.from), to = squareCenter(s.to);
+            drawPiece(s.piece, from + (to - from) * ease(t), 1);
+        }
+        return;
+    }
+
+    // Teleport: the flight takes the first quarter, then a ring bursts at the target.
+    const Slide &s = a.slides.front();
+    const QPointF from = squareCenter(s.from), to = squareCenter(s.to);
+    const double flight = std::min(1.0, t / 0.25);
+    const QPointF head = from + (to - from) * ease(flight);
+    // The beam: bright yellow with a white core, fading after the landing.
+    const double beamAlpha = t < 0.25 ? 1.0 : std::max(0.0, 1 - (t - 0.25) / 0.45);
+    if (beamAlpha > 0) {
+        QPen glow(QColor(theme::Yellow.red(), theme::Yellow.green(), theme::Yellow.blue(), int(170 * beamAlpha)), sq * 0.22,
+                  Qt::SolidLine, Qt::RoundCap);
+        painter.setPen(glow);
+        painter.drawLine(from, head);
+        painter.setPen(QPen(QColor(255, 255, 255, int(230 * beamAlpha)), sq * 0.07, Qt::SolidLine, Qt::RoundCap));
+        painter.drawLine(from, head);
+    }
+    // Ghost copies along the path, fainter further back.
+    if (t < 0.45)
+        for (int g = 1; g <= 5; ++g) {
+            const double back = std::max(0.0, flight - g * 0.07);
+            const double fade = (t < 0.25 ? 1.0 : 1 - (t - 0.25) / 0.2) * (0.45 - g * 0.07);
+            if (fade > 0)
+                drawPiece(s.piece, from + (to - from) * ease(back), fade);
+        }
+    drawPiece(s.piece, head, 1);
+    // The landing: a yellow ring with a white edge, growing and fading.
+    if (t >= 0.25) {
+        const double k = (t - 0.25) / 0.75;
+        const double radius = sq * (0.35 + 0.9 * k);
+        const int alpha = int(255 * (1 - k));
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(QColor(theme::Yellow.red(), theme::Yellow.green(), theme::Yellow.blue(), alpha), sq * 0.12 * (1 - k) + 2));
+        painter.drawEllipse(to, radius, radius);
+        painter.setPen(QPen(QColor(255, 255, 255, alpha), 2));
+        painter.drawEllipse(to, radius + sq * 0.06, radius + sq * 0.06);
+    }
+}
+
+void BoardWidget::tryMove(Square from, Square to, bool dragged)
+{
+    // Remembered so the move does not slide in again from where it was picked up.
+    if (dragged) {
+        droppedFrom_ = from;
+        droppedTo_ = to;
+    } else {
+        droppedFrom_ = droppedTo_ = NoSquare;
+    }
     std::vector<Move> matches;
     for (const Move &m : allowed_)
         if (m.from == from && m.to == to)
@@ -305,7 +455,7 @@ void BoardWidget::mouseReleaseEvent(QMouseEvent *e)
         dragging_ = false;
         Square to = squareAt(e->position().toPoint());
         if (to != NoSquare && isTarget(from, to))
-            tryMove(from, to);
+            tryMove(from, to, true);
         else if (to != from)
             clearSelection();  // dropped somewhere illegal: the piece snaps back
     } else if (wasSelectedOnPress_) {
@@ -384,8 +534,12 @@ void BoardWidget::paintEvent(QPaintEvent *)
         Piece p = pos_.at(s);
         if (p == NoPiece || (dragging_ && s == selected_))
             continue;
+        if (anim_ && std::find(anim_->hidden.begin(), anim_->hidden.end(), s) != anim_->hidden.end())
+            continue;  // drawn moving, in paintAnimation()
         painter.drawPixmap(squareRect(s).topLeft(), piecePixmap(p, sq));
     }
+    if (anim_)
+        paintAnimation(painter, sq);
 
     // Legal move markers: a dot on empty squares, a ring around capturable pieces.
     if (selected_ != NoSquare) {

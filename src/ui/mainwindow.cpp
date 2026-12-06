@@ -209,6 +209,7 @@ MainWindow::MainWindow(const QString &engineStorePath, QWidget *parent)
         QSettings look;
         board_->setPieceSet(PieceSet::byId(look.value("look/pieces", PieceSet::DefaultId).toString()));
         board_->setBoardTheme(BoardTheme::byId(look.value("look/board", BoardTheme::DefaultId).toString()));
+        board_->setAnimationsEnabled(look.value("look/animate", true).toBool());
     }
     createMenus();
     // Window size, dock and panel layout as the user left them.
@@ -422,6 +423,14 @@ void MainWindow::createMenus()
     connect(boardMenu, &QMenu::aboutToShow, this, [this, boardMenu] { fillBoardMenu(boardMenu); });
     fillBoardMenu(boardMenu);
 
+    QAction *animate = view->addAction("&Animate moves");
+    animate->setCheckable(true);
+    animate->setChecked(board_->animationsEnabled());
+    connect(animate, &QAction::toggled, this, [this](bool on) {
+        board_->setAnimationsEnabled(on);
+        QSettings().setValue("look/animate", on);
+    });
+
     QMenu *soundMenu = view->addMenu("S&ound");
     QAction *soundOn = soundMenu->addAction("&Sounds");
     soundOn->setCheckable(true);
@@ -511,6 +520,18 @@ void MainWindow::refreshView()
 
     board_->setPosition(pos);
     board_->setLastMove(ply > 0 ? game.moves()[ply - 1].move : Move());
+    // One step forward (a move played, or →) slides the move in; one step back slides it
+    // back. Jumps, new games and loaded games just show the position.
+    // Moves the rules forbid (anarchy) teleport instead.
+    const int previous = shownPly_;
+    shownPly_ = ply;
+    if (previous >= 0 && ply == previous + 1) {
+        const PlayedMove &pm = game.moves()[ply - 1];
+        board_->animateMove(game.positionAt(ply - 1), pm.move, !pm.legal);
+    } else if (previous >= 0 && ply == previous - 1 && ply < game.plyCount()) {
+        const PlayedMove &pm = game.moves()[ply];
+        board_->animateMove(game.positionAt(ply), pm.move, !pm.legal, true);
+    }
     board_->setAllowedMoves(controller_->humanMoves());
     board_->setFreeMoves(controller_->humanCanMoveFreely());
     moveList_->setCurrentPly(ply);
@@ -563,6 +584,7 @@ void MainWindow::startGame(const GameSetup &setup, Color viewer)
 {
     debug_->clear();
     tree_->clear();
+    shownPly_ = -1;
     setFlipped(viewer == Black);
     controller_->newGame(setup);
     updateTitle();
@@ -714,6 +736,7 @@ bool MainWindow::loadPgnFile(const QString &path)
             return false;
         index = int(items.indexOf(item));
     }
+    shownPly_ = -1;  // before loading: the load itself refreshes the board, without sliding
     controller_->loadGame(games[index]);
     showLoadedGame();
     QString msg = "Loaded " + QFileInfo(path).fileName();

@@ -58,6 +58,26 @@ class GuiTest : public QObject {
         return {fileOf(s) * 50 + 25, (7 - rankOf(s)) * 50 + 25};
     }
 
+    // Pixels of one kind inside a square of the 400x400 fixture board (50 px squares, White at the bottom).
+    static int countIn(const QImage &img, const char *square, bool (*pred)(const QColor &))
+    {
+        const Square sq = parseSquare(square);
+        const QRect r(fileOf(sq) * 50, (7 - rankOf(sq)) * 50, 50, 50);
+        int n = 0;
+        for (int y = r.top(); y <= r.bottom(); ++y)
+            for (int x = r.left(); x <= r.right(); ++x)
+                n += pred(img.pixelColor(x, y));
+        return n;
+    }
+    static bool isWhite(const QColor &c) { return c.red() > 250 && c.green() > 250 && c.blue() > 250; }
+    static bool isBlack(const QColor &c) { return c.red() < 8 && c.green() < 8 && c.blue() < 8; }
+    static bool isYellowish(const QColor &c) { return c.red() > 200 && c.green() > 180 && c.blue() < 140; }
+    QImage frame(double t)
+    {
+        board->freezeAnimation(t);
+        return board->grab().toImage();
+    }
+
     void send(QEvent::Type type, QPoint p, Qt::MouseButtons buttons, QWidget *target = nullptr)
     {
         if (!target)
@@ -1143,6 +1163,168 @@ private slots:
         const int sq = 400 / 8;  // e1: file e, bottom rank
         QCOMPARE(img.pixelColor(4 * sq + sq / 2, 7 * sq + sq / 2), QColor("#fafafa"));
         QVERIFY(img.pixelColor(4 * sq + 3, 7 * sq + sq / 2) != QColor("#fafafa"));  // left edge: square shows
+    }
+
+    void animationSlides()
+    {
+        const Position start;
+        const Move e4 = Move::fromUci("e2e4");
+        board->setPosition(start.after(e4));
+        board->animateMove(start, e4, false);
+        QVERIFY(board->isAnimating() && !board->isTeleporting());
+        // Early on the pawn is about halfway (ease-out), and not yet on e4.
+        QImage img = frame(0.2);
+        QVERIFY2(countIn(img, "e3", isWhite) > 150, "pawn between e2 and e4");
+        QCOMPARE(countIn(img, "e4", isWhite), 0);
+        QVERIFY(countIn(frame(1.0), "e4", isWhite) > 150);
+        // Left alone it ends by itself, in about SlideMs.
+        board->animateMove(start, e4, false);
+        QTRY_VERIFY_WITH_TIMEOUT(!board->isAnimating(), 1000);
+        QVERIFY(countIn(board->grab().toImage(), "e4", isWhite) > 150);
+
+        // Castling: the rook slides too.
+        Position castle;
+        castle.setFen("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1");
+        const Move oo = Move::fromUci("e1g1");
+        board->setPosition(castle.after(oo));
+        board->animateMove(castle, oo, false);
+        img = frame(0.0);
+        QVERIFY(countIn(img, "h1", isWhite) > 150 && countIn(img, "e1", isWhite) > 150);
+        QCOMPARE(countIn(img, "f1", isWhite), 0);
+        img = frame(1.0);
+        QVERIFY(countIn(img, "f1", isWhite) > 150 && countIn(img, "g1", isWhite) > 150);
+
+        // En passant: the pawn taken beside the target fades out.
+        Position ep;
+        ep.setFen("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1");
+        const Move exd6 = Move::fromUci("e5d6");
+        board->setPosition(ep.after(exd6));
+        board->animateMove(ep, exd6, false);
+        QVERIFY(countIn(frame(0.0), "d5", isBlack) > 100);
+        QCOMPARE(countIn(frame(1.0), "d5", isBlack), 0);
+
+        // Backwards (browsing): from e4 back to e2.
+        board->setPosition(start);
+        board->animateMove(start, e4, false, true);
+        img = frame(0.0);
+        QVERIFY(countIn(img, "e4", isWhite) > 150);
+        QCOMPARE(countIn(img, "e2", isWhite), 0);
+        QVERIFY(countIn(frame(1.0), "e2", isWhite) > 150);
+
+        // Switched off: nothing moves.
+        board->setPosition(start.after(e4));
+        board->setAnimationsEnabled(false);
+        board->animateMove(start, e4, false);
+        QVERIFY(!board->isAnimating());
+        board->setAnimationsEnabled(true);
+    }
+
+    void animationTeleport()
+    {
+        // Anarchy: the knight from b1 to h7, straight along the b1-h7 diagonal.
+        const Position start;
+        const Move m = Move::fromUci("b1h7");
+        Position after = start;
+        after.makeAnarchyMove(m);
+        board->setPosition(after);
+        board->animateMove(start, m, true);
+        QVERIFY(board->isTeleporting());
+        // In flight: a bright beam across the board, ghost knights behind the real one.
+        QImage img = frame(0.2);
+        shot("teleport_flight", board);
+        for (const char *sq : {"c2", "d3", "e4", "f5"})
+            QVERIFY2(countIn(img, sq, isYellowish) > 40, sq);
+        // Landed: a ring bursts around h7 and spills into g7 and h6.
+        img = frame(0.55);
+        shot("teleport_ring", board);
+        QVERIFY(countIn(img, "g7", isYellowish) + countIn(img, "h6", isYellowish) > 20);
+        QVERIFY(countIn(img, "h7", isWhite) > 100);  // the knight is there
+        // Over: nothing yellow left on the board.
+        img = frame(1.0);
+        int yellow = 0;
+        for (const char *sq : {"c2", "d3", "e4", "f5", "g6", "g7", "h6"})
+            yellow += countIn(img, sq, isYellowish);
+        QCOMPARE(yellow, 0);
+        board->setPosition(start);
+        board->animateMove(after, m, true);  // and it ends by itself
+        board->setPosition(after);
+        board->animateMove(start, m, true);
+        QTRY_VERIFY_WITH_TIMEOUT(!board->isAnimating(), 2000);
+    }
+
+    void animationNotForDraggedMoves()
+    {
+        drag("e2", "e4");  // the piece is already where it was dropped
+        QCOMPARE(lastSan(), QString("e4"));
+        board->animateMove(Position(), Move::fromUci("e2e4"), false);
+        QVERIFY(!board->isAnimating());
+        const Position before = controller->game().position();
+        click("d7");
+        click("d5");  // clicked: it slides
+        QCOMPARE(lastSan(), QString("d5"));
+        board->animateMove(before, Move::fromUci("d7d5"), false);
+        QVERIFY(board->isAnimating());
+    }
+
+    void animationInTheWindow()
+    {
+        QTemporaryDir tmp;
+        MainWindow w(tmp.filePath("engines.json"));
+        BoardWidget *b = w.board();
+        GameController *c = w.controller();
+        QVERIFY(c->playHumanMove(Move::fromUci("e2e4")));
+        QVERIFY(b->isAnimating());
+        QTRY_VERIFY_WITH_TIMEOUT(!b->isAnimating(), 1000);
+        QVERIFY(c->playHumanMove(Move::fromUci("e7e5")));
+        QVERIFY(c->playHumanMove(Move::fromUci("g1f3")));
+        QTRY_VERIFY_WITH_TIMEOUT(!b->isAnimating(), 1000);
+        c->setViewPly(2);  // one back: slides back
+        QVERIFY(b->isAnimating());
+        c->setViewPly(3);  // one forward
+        QVERIFY(b->isAnimating());
+        c->setViewPly(0);  // a jump: no slide
+        QVERIFY(!b->isAnimating());
+        c->setViewPly(3);
+        QVERIFY(!b->isAnimating());
+
+        // A new game, a loaded game, a pasted position: shown at once.
+        w.startGame(GameSetup(), White);
+        QVERIFY(!b->isAnimating());
+        QFile f(tmp.filePath("g.pgn"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("1. e4 e5 2. Nf3 *\n");
+        f.close();
+        c->setViewPly(0);
+        QVERIFY(w.loadPgnFile(f.fileName()));
+        QVERIFY(!b->isAnimating());
+
+        // Anarchy: an illegal move teleports, a legal one slides.
+        GameSetup s;
+        s.anarchy = true;
+        w.startGame(s, White);
+        QVERIFY(c->playHumanMove(Move::fromUci("b1h7")));
+        QVERIFY(b->isTeleporting());
+        QVERIFY(c->playHumanMove(Move::fromUci("e7e5")));
+        QVERIFY(b->isAnimating() && !b->isTeleporting());
+
+        // The mate that ends a game still slides in fully (the game-over refresh keeps it).
+        w.startGame(GameSetup(), White);
+        for (const char *m : {"f2f3", "e7e5", "g2g4"})
+            QVERIFY(c->playHumanMove(Move::fromUci(m)));
+        QVERIFY(c->playHumanMove(Move::fromUci("d8h4")));
+        QVERIFY(c->game().isOver());
+        QVERIFY(b->isAnimating());
+
+        // View -> Animate moves is remembered.
+        QAction *toggle = nullptr;
+        for (QAction *a : w.findChildren<QAction *>())
+            if (a->text() == "&Animate moves")
+                toggle = a;
+        QVERIFY(toggle && toggle->isChecked());
+        toggle->setChecked(false);
+        QVERIFY(!b->animationsEnabled());
+        QCOMPARE(MainWindow(tmp.filePath("engines.json")).board()->animationsEnabled(), false);
+        toggle->setChecked(true);
     }
 
     void newGameFromShownPosition()

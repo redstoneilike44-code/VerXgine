@@ -8,9 +8,11 @@
 
 #include <QHash>
 #include <QImage>
+#include <QElapsedTimer>
 #include <QPixmap>
 #include <QWidget>
 
+#include <optional>
 #include <vector>
 
 class QSvgRenderer;
@@ -38,6 +40,23 @@ public:
     void setBoardTheme(const BoardTheme &theme);
     const BoardTheme &boardTheme() const { return boardTheme_; }
 
+    // Animates the move that led from `before` to the position set with setPosition():
+    // the piece slides (a castling rook too; a captured piece fades out). `teleport`
+    // (anarchy moves the rules forbid): the piece shoots across with a trail and a
+    // beam, and a ring bursts where it lands. `backwards`: the position went back to
+    // `before` (browsing), the move slides back and its capture fades in again.
+    // A move the user just dragged is not animated: the piece is already there.
+    void animateMove(const chess::Position &before, const chess::Move &m, bool teleport, bool backwards = false);
+    bool isAnimating() const { return anim_.has_value(); }
+    bool isTeleporting() const { return anim_ && anim_->teleport; }
+    void setAnimationsEnabled(bool on);
+    bool animationsEnabled() const { return animationsEnabled_; }
+    // Tests and screenshots: draw the running animation at this progress (0..1) and hold it there.
+    void freezeAnimation(double progress);
+
+    static constexpr int SlideMs = 180;
+    static constexpr int TeleportMs = 480;
+
     bool isFlipped() const { return flipped_; }
     void setFlipped(bool flipped);
     void flip() { setFlipped(!flipped_); }
@@ -64,12 +83,14 @@ private:
 
     bool canSelect(chess::Square s) const;
     bool isTarget(chess::Square from, chess::Square to) const;
-    void tryMove(chess::Square from, chess::Square to);
+    void tryMove(chess::Square from, chess::Square to, bool dragged = false);
     void clearSelection();
 
     // Promotion picker: four squares stacked from the promotion square toward the center.
     QRect promotionRect(int index) const;
     void paintPromotionPicker(QPainter &p, int sq);
+    void paintAnimation(QPainter &p, int sq);
+    QPointF squareCenter(chess::Square s) const;
     static constexpr chess::PieceType PromotionOrder[4] = {chess::Queen, chess::Knight, chess::Rook,
                                                            chess::Bishop};
 
@@ -81,6 +102,27 @@ private:
     chess::Move flashMove_;
     int flashTicks_ = 0;  // remaining on/off phases; odd = red shown
     QTimer *flashTimer_ = nullptr;
+
+    // A running move animation. Pieces in `hidden` are not drawn from pos_ while it runs.
+    struct Slide {
+        chess::Piece piece;
+        chess::Square from, to;
+    };
+    struct Animation {
+        std::vector<Slide> slides;
+        chess::Piece faded = chess::NoPiece;  // captured piece: fades out (or in when backwards)
+        chess::Square fadedSquare = chess::NoSquare;
+        bool fadeIn = false;
+        bool teleport = false;
+        int durationMs = SlideMs;
+        std::vector<chess::Square> hidden;
+    };
+    std::optional<Animation> anim_;
+    QElapsedTimer animClock_;
+    std::optional<double> frozen_;
+    QTimer *animTimer_ = nullptr;
+    bool animationsEnabled_ = true;
+    chess::Square droppedFrom_ = chess::NoSquare, droppedTo_ = chess::NoSquare;  // last drag-and-drop
 
     chess::Square selected_ = chess::NoSquare;
     bool wasSelectedOnPress_ = false;
