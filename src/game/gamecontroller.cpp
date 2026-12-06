@@ -109,6 +109,7 @@ void GameController::newGame(const GameSetup &setup)
             connect(e, &UciEngine::bestMove, this, [this, c](const QString &m) { onBestMove(c, m); });
             connect(e, &UciEngine::failed, this, [this, c](const QString &r) { onEngineFailed(c, r); });
             connect(e, &UciEngine::ready, this, &GameController::onEngineReady);
+            connect(e, &UciEngine::restarted, this, [this, e](const QString &r) { emit message(e->name() + ": " + r); });
             startingEngines_ = true;
         }
         // Anarchy: engines that can play illegal moves should really send them

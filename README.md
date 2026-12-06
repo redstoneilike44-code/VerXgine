@@ -91,6 +91,23 @@ VerXhess's `ShowTree` option (other engines don't have it and send no tree).
 - Licenses of the built-in sets, and why other sets were left out:
   [`resources/pieces/README.md`](resources/pieces/README.md).
 
+## Analysis
+
+- **Analysis → Analyze** (Ctrl+L) lets an engine think about the shown position
+  without a time limit (`go infinite`). It starts over whenever the position
+  changes: a move on the board, ← →, a click in the move list.
+- **Walk through a game:** load a PGN (Ctrl+O), turn on Analyze, and step through
+  it; the eval bar, the "Analysis" panel and an **orange arrow** (Analysis →
+  Best move arrow) show what the engine thinks of each position.
+- **Analysis → Engine** picks the engine (VerXhess when installed, else the first).
+- Checkmate, stalemate and positions that are not legal chess (anarchy) are not
+  sent to the engine; the panel says why.
+- It runs after a game, in a loaded game and in You vs You. It is off while an
+  engine plays, so the two do not share the processor.
+- With the search tree panel open (Ctrl+T), VerXhess also draws its tree.
+- An engine that does not answer `stop` within a second is restarted
+  automatically (in games too); the debug panel says so.
+
 ## Arrows and marks
 
 - **Right-drag** from one square to another draws an arrow; a **right click**
@@ -199,7 +216,7 @@ Game → Open saved games lists them; Game → Save games automatically turns it
 7. Anarchy mode ✔
 8. PGN save/load, FEN copy/paste, polish ✔
 9. Extras: search tree panel ✔, sounds ✔, piece sets and board themes ✔, animation ✔,
-   arrows ✔, analysis mode, matches, opening names, take back
+   arrows ✔, analysis mode ✔, matches, opening names, take back
 
 ## Layout
 

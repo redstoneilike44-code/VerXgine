@@ -7,6 +7,7 @@
 #include "ui/enginedebugwidget.h"
 #include "ui/enginemanagerdialog.h"
 #include "ui/evalbar.h"
+#include "ui/engineoutputwidget.h"
 #include "ui/mainwindow.h"
 #include "ui/newgamedialog.h"
 #include "audio/soundplayer.h"
@@ -330,6 +331,98 @@ private slots:
         f.close();
         f.setPermissions(f.permissions() | QFileDevice::ExeOwner);
         return path;
+    }
+
+    // A fake analysis engine: for every "go" it reports one line, g1f3 with White to move,
+    // b8c6 with Black; "stop" is answered with a bestmove. Saved as the only engine in `json`.
+    static void writeAnalysisEngine(const QTemporaryDir &tmp, const QString &json)
+    {
+        const QString path = tmp.filePath("analyst.sh");
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly))
+            qFatal("cannot write %s", qPrintable(path));
+        f.write("#!/bin/bash\n"
+                "while read -r cmd rest; do case \"$cmd\" in\n"
+                "  uci) echo 'id name Analyst'; echo uciok ;;\n"
+                "  isready) echo readyok ;;\n"
+                "  position) pos=\"$rest\" ;;\n"
+                "  go) if [ \"$(echo \"$pos\" | awk '{print $3}')\" = w ]; then\n"
+                "        echo 'info depth 7 score cp 42 nodes 5000 time 20 pv g1f3'\n"
+                "      else echo 'info depth 7 score cp 30 nodes 5000 time 20 pv b8c6'; fi ;;\n"
+                "  stop) echo 'bestmove 0000' ;;\n"
+                "  quit) exit 0 ;;\n"
+                "esac; done\n");
+        f.close();
+        f.setPermissions(f.permissions() | QFileDevice::ExeOwner);
+        EngineStore store(json);
+        store.engines() = {EngineConfig{"Analyst", path, {}, {}, {}}};
+        QVERIFY(store.save());
+    }
+
+    void analysisMode()
+    {
+        QTemporaryDir tmp;
+        const QString json = tmp.filePath("engines.json");
+        writeAnalysisEngine(tmp, json);
+        MainWindow w(json);
+        GameController *c = w.controller();
+        BoardWidget *b = w.board();
+        QVERIFY(w.analysisEngine() && w.analysisEngine()->name == "Analyst");
+        QVERIFY(w.setAnalysis(true));
+        QVERIFY(w.isAnalyzing() && !w.analysisOutput()->isHidden());
+        // Start position: g1f3 as the arrow, +0.42 for White.
+        QTRY_COMPARE_WITH_TIMEOUT(b->hintMove().from, parseSquare("g1"), 5000);
+        QCOMPARE(w.analysisOutput()->lineCount(), 1);
+        // Moving on (You vs You by default): the analysis follows, from Black's side now.
+        QVERIFY(c->playHumanMove(Move::fromUci("e2e4")));
+        QCOMPARE(b->hintMove().from, NoSquare);  // the old arrow is gone at once
+        QTRY_COMPARE_WITH_TIMEOUT(b->hintMove().from, parseSquare("b8"), 5000);
+        // Browsing back analyzes the earlier position again.
+        c->setViewPly(0);
+        QTRY_COMPARE_WITH_TIMEOUT(b->hintMove().from, parseSquare("g1"), 5000);
+        QCOMPARE(w.analyzer()->position().fen(), std::string(Position::StartFen));
+        shot("analysis", &w);
+
+        // A finished position is not sent: the reason shows instead.
+        QVERIFY(w.pasteFen("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3", false));
+        QTRY_VERIFY_WITH_TIMEOUT(w.analysisOutput()->summaryText().contains("checkmate"), 5000);
+        QCOMPARE(b->hintMove().from, NoSquare);
+
+        // A game with an engine turns analysis off, and it cannot come back while it plays.
+        GameSetup s;
+        s.engines[Black] = *w.analysisEngine();
+        s.timeControl = TimeControl::moveTime(60000);
+        w.startGame(s, White);
+        QVERIFY(!w.isAnalyzing());
+        QVERIFY(!!w.analysisOutput()->isHidden());
+        QVERIFY(!w.setAnalysis(true));
+        c->stopGame();
+        QVERIFY(w.setAnalysis(true));  // after the game it may
+
+        // A loaded game: walk through it with the analysis following.
+        QFile f(tmp.filePath("g.pgn"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("[White \"A\"]\n[Black \"B\"]\n\n1. e4 e5 2. Nf3 *\n");
+        f.close();
+        QVERIFY(w.loadPgnFile(f.fileName()));
+        QVERIFY(w.isAnalyzing());
+        c->setViewPly(2);
+        QTRY_COMPARE_WITH_TIMEOUT(b->hintMove().from, parseSquare("g1"), 5000);
+        w.stepForward();
+        QTRY_COMPARE_WITH_TIMEOUT(b->hintMove().from, parseSquare("b8"), 5000);
+
+        // Off: the arrow and the panel go away; the arrow switch is remembered.
+        QVERIFY(w.setAnalysis(false));
+        QVERIFY(!w.isAnalyzing() && b->hintMove().isNull() && !!w.analysisOutput()->isHidden());
+        QAction *toggle = nullptr;
+        for (QAction *a : w.findChildren<QAction *>())
+            if (a->text() == "&Analyze")
+                toggle = a;
+        QVERIFY(toggle && !toggle->isChecked());
+        toggle->setChecked(true);  // the menu entry (Ctrl+L) does the same
+        QVERIFY(w.isAnalyzing());
+        toggle->setChecked(false);
+        QVERIFY(!w.isAnalyzing());
     }
 
     void anarchyBoard()

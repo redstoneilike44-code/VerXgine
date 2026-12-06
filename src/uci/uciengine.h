@@ -63,7 +63,14 @@ public:
     // Sends "position" and "go"; queued until the engine is ready.
     void go(const QString &positionCommand, const QString &goCommand);
     // Interrupts a search; its bestmove is then swallowed, not reported.
+    // An engine that does not answer "stop" with "bestmove" within stopTimeoutMs()
+    // is killed and started again (same options); a queued go is sent once it is
+    // ready. restarted() says so; ready() is not emitted again.
     void stop();
+    static constexpr int StopTimeoutMs = 1000;
+    void setStopTimeout(int ms) { stopTimeoutMs_ = ms; }
+    int stopTimeoutMs() const { return stopTimeoutMs_; }
+    int restarts() const { return restarts_; }
     void quit();
     void sendRaw(const QString &line) { send(line); }
 
@@ -74,6 +81,7 @@ signals:
     void lineSent(const QString &line);
     void lineReceived(const QString &line);
     void failed(const QString &reason); // crashed, could not start, or timed out (once)
+    void restarted(const QString &reason); // hung on "stop": killed and started again
 
 private:
     void send(const QString &line);
@@ -85,6 +93,10 @@ private:
     EngineConfig config_;
     QProcess *process_ = nullptr;
     QTimer *handshakeTimer_ = nullptr;  // uciok/readyok must arrive in time
+    QTimer *stopTimer_ = nullptr;       // bestmove must follow "stop" in time
+    int stopTimeoutMs_ = StopTimeoutMs;
+    int restarts_ = 0;
+    void restart(const QString &reason);
     State state_ = State::NotStarted;
     QString idName_;
     QList<UciOption> options_;

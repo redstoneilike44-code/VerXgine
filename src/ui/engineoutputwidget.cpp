@@ -109,6 +109,30 @@ void EngineOutputWidget::setEngine(const QString &name, Color side)
     clear();
 }
 
+void EngineOutputWidget::setTitle(const QString &title)
+{
+    title_->setText(title.toHtmlEscaped());
+    clear();
+}
+
+void EngineOutputWidget::showNote(const QString &note)
+{
+    table_->setRowCount(0);
+    ply_ = -1;
+    summary_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::Yellow.name(), note.toHtmlEscaped()));
+    summary_->setToolTip(QString());
+}
+
+QString EngineOutputWidget::summaryText() const
+{
+    return summary_->text();
+}
+
+int EngineOutputWidget::lineCount() const
+{
+    return table_->rowCount();
+}
+
 void EngineOutputWidget::clear()
 {
     table_->setRowCount(0);

@@ -36,6 +36,7 @@ qt_add_library(verxgine_ui STATIC
     src/ui/enginedebugwidget.h src/ui/enginedebugwidget.cpp
     src/ui/searchtreewidget.h src/ui/searchtreewidget.cpp
     src/ui/pieceset.h src/ui/pieceset.cpp
+    src/game/analyzer.h src/game/analyzer.cpp
     src/ui/boardtheme.h src/ui/boardtheme.cpp
     src/uci/searchtree.h src/uci/searchtree.cpp
     src/audio/soundsynth.h src/audio/soundsynth.cpp

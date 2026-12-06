@@ -73,6 +73,10 @@ public:
     const std::vector<Arrow> &arrows() const { return arrows_; }
     const std::vector<SquareMark> &squareMarks() const { return squareMarks_; }
     void clearMarks();
+    // The engine's best move in analysis mode: an orange arrow under the user's own.
+    // Cleared by a new position.
+    void setHintMove(const chess::Move &m);
+    const chess::Move &hintMove() const { return hint_; }
 
     bool isFlipped() const { return flipped_; }
     void setFlipped(bool flipped);
@@ -144,6 +148,7 @@ private:
     bool animationsEnabled_ = true;
     chess::Square droppedFrom_ = chess::NoSquare, droppedTo_ = chess::NoSquare;  // last drag-and-drop
 
+    chess::Move hint_;
     std::vector<Arrow> arrows_;
     std::vector<SquareMark> squareMarks_;
     chess::Square markStart_ = chess::NoSquare;  // right button held since this square

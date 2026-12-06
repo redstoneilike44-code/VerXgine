@@ -243,6 +243,28 @@ MainWindow::MainWindow(const QString &engineStorePath, QWidget *parent)
     connect(controller_, &GameController::message, this, &MainWindow::showMessage);
     connect(controller_, &GameController::gameOver, this, &MainWindow::updateClocks);
 
+    analyzer_ = new Analyzer(this);
+    connect(analyzer_, &Analyzer::info, this, &MainWindow::onAnalysisInfo);
+    connect(analyzer_, &Analyzer::paused, this, [this](const QString &reason) {
+        analysisOutput_->showNote(reason);
+        board_->setHintMove(Move());
+    });
+    connect(analyzer_, &Analyzer::engineLine, this, [this](const QString &engine, bool sent, const QString &line) {
+        debug_->addLine(analyzer_->position().sideToMove(), engine + " (analysis)", sent, line);
+    });
+    connect(analyzer_, &Analyzer::message, this, &MainWindow::showMessage);
+    connect(analyzer_, &Analyzer::failed, this, [this](const QString &reason) {
+        showMessage("Analysis stopped: " + reason);
+        setAnalysis(false);
+    });
+    // The tree panel turns ShowTree on; for the analysis engine that takes a restart.
+    connect(treeDock_, &QDockWidget::visibilityChanged, this, [this] {
+        if (isAnalyzing() && treeDock_->isHidden() == analysisTreeOn_) {
+            setAnalysis(false);
+            setAnalysis(true);
+        }
+    });
+
     clockTimer_ = new QTimer(this);
     clockTimer_->setInterval(100);
     connect(clockTimer_, &QTimer::timeout, this, &MainWindow::updateClocks);
@@ -310,6 +332,10 @@ QWidget *MainWindow::createSidePanel()
     noEngineLabel_ = new QLabel("No engine in this game.");
     noEngineLabel_->setStyleSheet("color: #a8a8a8;");
     ev->addWidget(noEngineLabel_);
+    analysisOutput_ = new EngineOutputWidget;
+    analysisOutput_->setObjectName("analysisOutput");
+    analysisOutput_->hide();
+    ev->addWidget(analysisOutput_, 1);
     for (Color c : {White, Black}) {
         engineOutput_[c] = new EngineOutputWidget;
         ev->addWidget(engineOutput_[c], 1);
@@ -402,6 +428,23 @@ void MainWindow::createMenus()
     QMenu *engines = menuBar()->addMenu("&Engines");
     engines->addAction("&Manage engines...", QKeySequence(Qt::CTRL | Qt::Key_E), this,
                        &MainWindow::showEngineManager);
+
+    QMenu *analysis = menuBar()->addMenu("&Analysis");
+    analyzeAction_ = analysis->addAction("&Analyze", QKeySequence(Qt::CTRL | Qt::Key_L));
+    analyzeAction_->setCheckable(true);
+    analyzeAction_->setToolTip("The engine thinks about the shown position until you turn it off");
+    connect(analyzeAction_, &QAction::toggled, this, [this](bool on) { setAnalysis(on); });
+    QMenu *analysisEngineMenu = analysis->addMenu("&Engine");
+    connect(analysisEngineMenu, &QMenu::aboutToShow, this,
+            [this, analysisEngineMenu] { fillAnalysisEngineMenu(analysisEngineMenu); });
+    hintAction_ = analysis->addAction("&Best move arrow");
+    hintAction_->setCheckable(true);
+    hintAction_->setChecked(QSettings().value("analysis/arrow", true).toBool());
+    connect(hintAction_, &QAction::toggled, this, [this](bool on) {
+        QSettings().setValue("analysis/arrow", on);
+        if (!on)
+            board_->setHintMove(Move());
+    });
 
     QMenu *view = menuBar()->addMenu("&View");
     view->addAction("&Flip board", QKeySequence(Qt::CTRL | Qt::Key_F), this,
@@ -535,11 +578,17 @@ void MainWindow::refreshView()
     board_->setAllowedMoves(controller_->humanMoves());
     board_->setFreeMoves(controller_->humanCanMoveFreely());
     moveList_->setCurrentPly(ply);
-    evalBar_->setEvaluation(evaluationAt(ply));
+    if (isAnalyzing())
+        analyzer_->setPosition(pos);
+    evalBar_->setEvaluation(isAnalyzing() && analysisEval_ && analysisEvalId_ == analyzer_->searchId()
+                                ? analysisEval_
+                                : evaluationAt(ply));
 
     updateClocks();
 
     QString status = controller_->statusText();
+    if (isAnalyzing())
+        status += "   · Analysis: " + analyzer_->engineName();
     if (!controller_->isAtLatestPly())
         status += QStringLiteral("   (viewing move %1 of %2)").arg(ply).arg(game.plyCount());
     statusLabel_->setText(status);
@@ -586,6 +635,10 @@ void MainWindow::startGame(const GameSetup &setup, Color viewer)
     tree_->clear();
     shownPly_ = -1;
     setFlipped(viewer == Black);
+    if (isAnalyzing() && (!setup.isHuman(White) || !setup.isHuman(Black))) {
+        setAnalysis(false);
+        statusBar()->showMessage("Analysis is off while an engine plays.", 6000);
+    }
     controller_->newGame(setup);
     updateTitle();
     // One output panel per engine; none for human players.
@@ -597,7 +650,129 @@ void MainWindow::startGame(const GameSetup &setup, Color viewer)
             engineOutput_[c]->setEngine(setup.engines[c]->name, c);
         any |= engine;
     }
-    noEngineLabel_->setVisible(!any);
+    noEngineLabel_->setVisible(!any && !isAnalyzing());
+}
+
+bool MainWindow::engineIsPlaying() const
+{
+    const GameSetup &s = controller_->setup();
+    return controller_->isRunning() && !controller_->game().isOver() && (!s.isHuman(White) || !s.isHuman(Black));
+}
+
+std::optional<EngineConfig> MainWindow::analysisEngine() const
+{
+    const auto &list = engineStore_.engines();
+    const QString chosen = QSettings().value("analysis/engine").toString();
+    for (const EngineConfig &e : list)
+        if (e.name == chosen)
+            return e;
+    for (const EngineConfig &e : list)
+        if (e.name == "VerXhess")
+            return e;
+    if (!list.isEmpty())
+        return list.first();
+    return std::nullopt;
+}
+
+void MainWindow::chooseAnalysisEngine(const QString &name)
+{
+    QSettings().setValue("analysis/engine", name);
+    if (isAnalyzing()) {  // switch at once
+        setAnalysis(false);
+        setAnalysis(true);
+    }
+}
+
+void MainWindow::fillAnalysisEngineMenu(QMenu *menu)
+{
+    menu->clear();
+    const auto current = analysisEngine();
+    if (engineStore_.engines().isEmpty()) {
+        menu->addAction("No engines yet (Engines -> Manage engines)")->setEnabled(false);
+        return;
+    }
+    for (const EngineConfig &e : engineStore_.engines()) {
+        QAction *a = menu->addAction(e.name, this, [this, name = e.name] { chooseAnalysisEngine(name); });
+        a->setCheckable(true);
+        const bool chosen = current && current->name == e.name;
+        a->setChecked(chosen);
+        QFont f = a->font();
+        f.setBold(chosen);  // check marks are hard to see in some styles
+        a->setFont(f);
+    }
+}
+
+bool MainWindow::isAnalyzing() const
+{
+    return analyzer_ && analyzer_->isRunning();
+}
+
+bool MainWindow::setAnalysis(bool on)
+{
+    auto syncAction = [this] {
+        if (analyzeAction_) {
+            QSignalBlocker block(analyzeAction_);
+            analyzeAction_->setChecked(isAnalyzing());
+        }
+    };
+    if (on == isAnalyzing()) {
+        syncAction();
+        return true;
+    }
+    if (!on) {
+        analyzer_->stop();
+        analysisOutput_->hide();
+        board_->setHintMove(Move());
+        analysisEval_.reset();
+        bool any = false;
+        for (Color c : {White, Black})
+            any |= !engineOutput_[c]->isHidden();
+        noEngineLabel_->setVisible(!any);
+        syncAction();
+        refreshView();
+        return true;
+    }
+    if (engineIsPlaying()) {
+        showMessage("Analysis works when no engine is playing: after the game, in a loaded game, or in You vs You.");
+        syncAction();
+        return false;
+    }
+    const auto engine = analysisEngine();
+    if (!engine) {
+        showMessage("Analysis needs an engine: add one in Engines -> Manage engines.");
+        syncAction();
+        return false;
+    }
+    QMap<QString, QString> overrides;
+    analysisTreeOn_ = !treeDock_->isHidden();
+    if (analysisTreeOn_)
+        overrides.insert("ShowTree", "true");
+    analyzer_->start(*engine, overrides);
+    analysisOutput_->setTitle("Analysis · " + engine->name);
+    analysisOutput_->show();
+    noEngineLabel_->hide();
+    analysisEval_.reset();
+    syncAction();
+    refreshView();  // sends the shown position
+    return true;
+}
+
+void MainWindow::onAnalysisInfo(const SearchInfo &info)
+{
+    const Position &root = analyzer_->position();
+    if (info.string.startsWith(SearchTree::Prefix)) {
+        if (auto t = SearchTree::parse(info.string))
+            tree_->setTree(*t, root, "Analysis · " + analyzer_->engineName());
+        return;
+    }
+    analysisOutput_->addInfo(info, root, analyzer_->searchId());
+    if (!info.hasScore || info.pv.isEmpty() || info.lowerbound || info.upperbound)
+        return;
+    analysisEval_ = Evaluation::fromInfo(info, root.sideToMove());
+    analysisEvalId_ = analyzer_->searchId();
+    evalBar_->setEvaluation(analysisEval_);
+    const Move best = Move::fromUci(info.pv.first().toStdString());
+    board_->setHintMove(hintAction_ && hintAction_->isChecked() && root.isLegal(best) ? best : Move());
 }
 
 void MainWindow::setFlipped(bool flipped)
@@ -1027,6 +1202,7 @@ void MainWindow::showShortcuts()
         {"← →", "Previous / next move"},  {"Home End", "Start / last move"},
         {"Ctrl+F", "Flip board"},          {"Ctrl+D", "Engine debug panel"},
         {"Ctrl+T", "Search tree panel (VerXhess)"}, {"Ctrl+M", "Sounds on/off"},
+        {"Ctrl+L", "Analyze the shown position (on/off)"},
         {"Ctrl+E", "Manage engines"},      {"F1", "This list"},
         {"Ctrl+Q", "Quit"},
     };
@@ -1035,7 +1211,8 @@ void MainWindow::showShortcuts()
         html += QStringLiteral("<tr><td style='color:%1; font-weight:bold; padding-right:18px'>%2</td><td>%3</td></tr>")
                     .arg(theme::Cyan.name(), QString(r.keys).toHtmlEscaped(), QString(r.what).toHtmlEscaped());
     html += "</table><p style='color:#a8a8a8'>Moves: click a piece then a square, or drag it.<br>"
-            "Click a move in the list to see that position.</p>";
+            "Click a move in the list to see that position.<br>"
+            "Right-drag: arrow, right click: ring (Shift red, Ctrl yellow, Alt cyan).</p>";
     QMessageBox box(this);
     box.setWindowTitle("Keyboard shortcuts");
     box.setTextFormat(Qt::RichText);

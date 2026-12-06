@@ -86,6 +86,7 @@ void BoardWidget::setPosition(const Position &pos)
     // A new position ends any running animation at once (the next move may already be here),
     // and its arrows and marks: they were about the old one.
     anim_.reset();
+    hint_ = Move();
     arrows_.clear();
     squareMarks_.clear();
     markStart_ = NoSquare;
@@ -405,6 +406,14 @@ QColor BoardWidget::markColor(MarkColor c)
     }
 }
 
+void BoardWidget::setHintMove(const Move &m)
+{
+    if (m.from == hint_.from && m.to == hint_.to)
+        return;
+    hint_ = m;
+    update();
+}
+
 void BoardWidget::clearMarks()
 {
     arrows_.clear();
@@ -660,7 +669,9 @@ void BoardWidget::paintEvent(QPaintEvent *)
         painter.setPen(QPen(c, sq * 0.1));
         painter.drawEllipse(r);
     }
-    // Arrows on top of the pieces, then the one being drawn.
+    // Arrows on top of the pieces: the engine's hint, the user's own, then the one being drawn.
+    if (!hint_.isNull() && hint_.from != hint_.to)
+        paintArrow(painter, squareCenter(hint_.from), squareCenter(hint_.to), theme::Orange, sq);
     for (const Arrow &a : arrows_)
         paintArrow(painter, squareCenter(a.from), squareCenter(a.to), markColor(a.color), sq);
     if (markStart_ != NoSquare) {

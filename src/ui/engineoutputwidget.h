@@ -17,6 +17,11 @@ public:
 
     void setEngine(const QString &name, chess::Color side);
     void clear();
+    // Analysis panel: a plain title, and a note in place of the lines (e.g. "checkmate").
+    void setTitle(const QString &title);
+    void showNote(const QString &note);
+    QString summaryText() const;
+    int lineCount() const;
     // `root` is the position the engine is searching; a new root starts a new table.
     void addInfo(const SearchInfo &info, const chess::Position &root, int ply);
 

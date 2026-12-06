@@ -102,6 +102,13 @@ UciEngine::UciEngine(const EngineConfig &config, QObject *parent) : QObject(pare
     connect(handshakeTimer_, &QTimer::timeout, this, [this] {
         fail(state_ == State::Starting ? "no \"uciok\" within 15 s" : "no \"readyok\" within 15 s");
     });
+    stopTimer_ = new QTimer(this);
+    stopTimer_->setSingleShot(true);
+    connect(stopTimer_, &QTimer::timeout, this, [this] {
+        if (state_ == State::Stopping)
+            restart(QStringLiteral("no \"bestmove\" within %1 s after \"stop\": the engine was restarted")
+                        .arg(stopTimeoutMs_ / 1000.0));
+    });
 }
 
 UciEngine::~UciEngine()
@@ -180,6 +187,7 @@ void UciEngine::handleLine(const QString &line)
         bool wanted = state_ == State::Thinking;
         if (state_ == State::Thinking || state_ == State::Stopping)
             state_ = State::Idle;
+        stopTimer_->stop();
         if (wanted)
             emit bestMove(move.isEmpty() ? "(none)" : move);
         else
@@ -242,13 +250,33 @@ void UciEngine::stop()
     if (state_ == State::Thinking) {
         send("stop");
         state_ = State::Stopping;
+        stopTimer_->start(stopTimeoutMs_);
     }
+}
+
+void UciEngine::restart(const QString &reason)
+{
+    ++restarts_;
+    // Kill the hung process quietly: its exit is expected, not a failure.
+    if (process_) {
+        QProcess *p = process_;
+        process_ = nullptr;
+        p->disconnect(this);
+        p->kill();
+        p->setParent(nullptr);
+        connect(p, &QProcess::finished, p, &QObject::deleteLater);
+    }
+    options_.clear();  // declared again in the new handshake
+    state_ = State::NotStarted;
+    emit restarted(reason);
+    start(overrides_);  // the pending go (if any) is sent after readyok
 }
 
 void UciEngine::quit()
 {
     hasPendingGo_ = false;
     handshakeTimer_->stop();
+    stopTimer_->stop();
     state_ = State::Dead;  // an exit from here on is expected, not a failure
     if (!process_ || process_->state() == QProcess::NotRunning)
         return;
@@ -273,6 +301,7 @@ void UciEngine::fail(const QString &reason)
     state_ = State::Dead;
     hasPendingGo_ = false;
     handshakeTimer_->stop();
+    stopTimer_->stop();
     if (process_ && process_->state() != QProcess::NotRunning)
         process_->kill();
     emit failed(reason);

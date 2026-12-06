@@ -5,6 +5,7 @@
 #include "chess/pgn.h"
 #include "game/timecontrol.h"
 #include "uci/engineconfig.h"
+#include "game/analyzer.h"
 #include "uci/searchtree.h"
 #include "uci/uciengine.h"
 #include "ui/evalbar.h"
@@ -659,6 +660,130 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(c.game().plyCount(), 5, 10000);
         QCOMPARE(trees, before);  // no more trees once it is off
         c.stopGame();
+    }
+
+    void engineHungOnStopIsRestarted()
+    {
+        // "Deaf" thinks forever and ignores "stop"; each start is counted in a file.
+        const QString starts = tmp.filePath("deaf-starts");
+        EngineConfig cfg = fakeEngine("Deaf", "echo 'info depth 1 score cp 5 pv e2e4'");
+        {
+            QFile f(cfg.command);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QByteArray script = f.readAll();
+            f.close();
+            script.replace("#!/bin/bash\n", "#!/bin/bash\necho x >> '" + starts.toUtf8() + "'\n");
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            f.write(script);
+        }
+        UciEngine e(cfg);
+        e.setStopTimeout(300);
+        QStringList restarted, failed;
+        QList<SearchInfo> infos;
+        int readies = 0;
+        connect(&e, &UciEngine::restarted, &e, [&](const QString &r) { restarted << r; });
+        connect(&e, &UciEngine::failed, &e, [&](const QString &r) { failed << r; });
+        connect(&e, &UciEngine::ready, &e, [&] { ++readies; });
+        connect(&e, &UciEngine::info, &e, [&](const SearchInfo &i) { infos << i; });
+        QStringList gos;
+        connect(&e, &UciEngine::lineSent, &e, [&](const QString &l) {
+            if (l.startsWith("go") || l.startsWith("position"))
+                gos << l;
+        });
+        e.start();
+        e.go("position startpos", "go infinite");
+        QTRY_VERIFY_WITH_TIMEOUT(e.state() == UciEngine::State::Thinking && !infos.isEmpty(), 5000);
+        QElapsedTimer t;
+        t.start();
+        e.stop();
+        e.go("position startpos moves e2e4", "go infinite");  // waits for the stop
+        QTRY_COMPARE_WITH_TIMEOUT(restarted.size(), 1, 3000);
+        QVERIFY2(t.elapsed() >= 250 && t.elapsed() < 1500, qPrintable(QString::number(t.elapsed())));
+        QVERIFY(restarted[0].contains("restarted"));
+        // The new process gets the queued search, and nothing failed.
+        QTRY_VERIFY_WITH_TIMEOUT(e.state() == UciEngine::State::Thinking && gos.size() == 4, 5000);
+        QCOMPARE(gos[2], QString("position startpos moves e2e4"));
+        QFile f(starts);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll().count('x'), 2);
+        QVERIFY(failed.isEmpty());
+        QCOMPARE(readies, 1);
+        QCOMPARE(e.restarts(), 1);
+        // An engine that does answer is never restarted.
+        auto vx = installed("VerXhess");
+        if (!vx)
+            return;
+        UciEngine good(*vx);
+        int goodRestarts = 0;
+        connect(&good, &UciEngine::restarted, &good, [&] { ++goodRestarts; });
+        good.start();
+        for (int i = 0; i < 5; ++i) {
+            good.go("position fen r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3", "go infinite");
+            QTRY_VERIFY_WITH_TIMEOUT(good.state() == UciEngine::State::Thinking, 5000);
+            QTest::qWait(200);
+            good.stop();
+            QTRY_COMPARE_WITH_TIMEOUT(good.state(), UciEngine::State::Idle, 900);
+        }
+        QCOMPARE(goodRestarts, 0);
+    }
+
+    void analyzerFollowsThePosition()
+    {
+        auto vx = installed("VerXhess");
+        if (!vx)
+            QSKIP("VerXhess not installed");
+        Analyzer an;
+        QList<SearchInfo> infos;
+        QStringList paused, sent;
+        connect(&an, &Analyzer::info, &an, [&](const SearchInfo &i) { infos << i; });
+        connect(&an, &Analyzer::paused, &an, [&](const QString &r) { paused << r; });
+        connect(&an, &Analyzer::engineLine, &an, [&](const QString &, bool out, const QString &l) {
+            if (out)
+                sent << l;
+        });
+        Position a;
+        a.setFen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3");
+        an.start(*vx);
+        an.setPosition(a);
+        QTRY_VERIFY_WITH_TIMEOUT(!infos.isEmpty() && infos.last().depth >= 8, 10000);
+        QVERIFY(sent.contains("go infinite"));
+
+        // Several positions in quick succession (like holding the arrow key): only lines
+        // for the last one may come through, and every one of them is legal there.
+        const char *fens[] = {
+            "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+            "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
+            "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4",
+        };
+        for (const char *f : fens) {
+            Position p;
+            p.setFen(f);
+            an.setPosition(p);
+            QTest::qWait(30);
+        }
+        infos.clear();
+        QTRY_VERIFY_WITH_TIMEOUT(!infos.isEmpty() && infos.last().depth >= 6, 10000);
+        for (const SearchInfo &i : infos)
+            if (!i.pv.isEmpty())
+                QVERIFY2(an.position().isLegal(Move::fromUci(i.pv.first().toStdString())), qPrintable(i.pv.first()));
+        QVERIFY(!sent.contains("stop") || sent.count("go infinite") >= 2);
+
+        // Positions an engine must not get: mate, and not legal chess.
+        const int gos = int(sent.count("go infinite"));
+        Position mate;
+        mate.setFen("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3");
+        an.setPosition(mate);
+        QTRY_COMPARE_WITH_TIMEOUT(paused.value(0), QString("checkmate"), 3000);
+        Position noKing;
+        QVERIFY(noKing.setFen("4k3/8/8/8/8/8/8/P3K3 w - - 0 1"));  // a white pawn on the first rank
+        QVERIFY(!noKing.problem().empty());
+        an.setPosition(noKing);
+        QTRY_VERIFY2_WITH_TIMEOUT(paused.size() == 2 && paused[1].startsWith("not legal chess"), qPrintable(paused.join(" | ")), 3000);
+        QTest::qWait(300);
+        QCOMPARE(int(sent.count("go infinite")), gos);
+        QVERIFY(sent.last() == "stop" || !sent.last().startsWith("go"));
+        an.stop();
+        QVERIFY(!an.isRunning());
     }
 
     void stopGameAndNewGameDuringSearch()

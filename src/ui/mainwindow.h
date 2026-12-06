@@ -3,6 +3,7 @@
 
 #include "game/gamecontroller.h"
 #include "ui/evalbar.h"
+#include "game/analyzer.h"
 #include "uci/engineconfig.h"
 #include "uci/uciengine.h"
 
@@ -56,6 +57,16 @@ public:
     void stepForward();
     QDockWidget *searchTreeDock() const { return treeDock_; }
 
+    // Analysis -> Analyze: the analysis engine thinks about the shown position all the time.
+    // Refused (false, with a message) while an engine plays a running game.
+    bool setAnalysis(bool on);
+    bool isAnalyzing() const;
+    Analyzer *analyzer() const { return analyzer_; }
+    EngineOutputWidget *analysisOutput() const { return analysisOutput_; }
+    // The engine Analysis uses: the one chosen in Analysis -> Engine, else VerXhess, else the first.
+    std::optional<EngineConfig> analysisEngine() const;
+    void chooseAnalysisEngine(const QString &name);
+
 protected:
     void closeEvent(QCloseEvent *e) override;
     void dragEnterEvent(QDragEnterEvent *e) override;
@@ -85,6 +96,9 @@ private:
     void updateClocks();
     void onEngineInfo(int side, const SearchInfo &info);
     void showMessage(const QString &text);
+    bool engineIsPlaying() const;
+    void onAnalysisInfo(const SearchInfo &info);
+    void fillAnalysisEngineMenu(class QMenu *menu);
 
     EngineStore engineStore_;
     GameController *controller_ = nullptr;
@@ -110,4 +124,12 @@ private:
     QAction *resignAction_ = nullptr;
     QAction *autoSaveAction_ = nullptr;
     QString autoSavePath_;
+
+    Analyzer *analyzer_ = nullptr;
+    EngineOutputWidget *analysisOutput_ = nullptr;
+    QAction *analyzeAction_ = nullptr;
+    QAction *hintAction_ = nullptr;
+    std::optional<Evaluation> analysisEval_;  // for the analyzed position, newest
+    int analysisEvalId_ = -1;                 // the analyzer search it belongs to
+    bool analysisTreeOn_ = false;             // the analysis engine was started with ShowTree
 };
