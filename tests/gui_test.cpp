@@ -361,6 +361,21 @@ private slots:
         QVERIFY(store.save());
     }
 
+    void offscreenRunsDoNotSaveTheWindowLayout()
+    {
+        // --screenshot and other offscreen runs have a fake screen: closing must not
+        // overwrite the user's saved window size and dock layout.
+        QTemporaryDir tmp;
+        QSettings().remove("window");
+        {
+            MainWindow w(tmp.filePath("engines.json"));
+            w.show();
+            QVERIFY(w.close());
+        }
+        QVERIFY(!QSettings().contains("window/geometry"));
+        QVERIFY(!QSettings().contains("window/state"));
+    }
+
     void analysisMode()
     {
         QTemporaryDir tmp;

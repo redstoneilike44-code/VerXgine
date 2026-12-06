@@ -1103,9 +1103,13 @@ void MainWindow::closeEvent(QCloseEvent *e)
         }
     }
     controller_->stopGame();  // ends engine processes and auto-saves
-    QSettings st;
-    st.setValue("window/geometry", saveGeometry());
-    st.setValue("window/state", saveState());
+    // The window layout is saved only from a real screen: an offscreen run (--screenshot,
+    // checks) has a fake 800x600 screen and would overwrite the user's size and docks.
+    if (QGuiApplication::platformName() != QLatin1String("offscreen")) {
+        QSettings st;
+        st.setValue("window/geometry", saveGeometry());
+        st.setValue("window/state", saveState());
+    }
     e->accept();
 }
 

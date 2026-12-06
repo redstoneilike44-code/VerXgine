@@ -33,11 +33,24 @@ cmake -B build && cmake --build build -j16
 ```
 
 Other systems need the same parts: a C++17 compiler, CMake and Qt 6
-(Widgets, Svg, Multimedia). To add VerXgine to the application launcher:
+(Widgets, Svg, Multimedia).
+
+## Install for your user
 
 ```sh
-cmake --install build --prefix ~/.local
+./install.sh            # or: cmake --build build --target install-launcher
 ```
+
+No root needed. It builds VerXgine if needed and creates three files:
+
+- `~/.local/bin/verxgine`: a command that runs the binary built in this folder,
+  so after a rebuild there is nothing to install again
+- `~/.local/share/applications/verxgine.desktop`: the entry in the app launcher
+  (it can be pinned), made from `resources/verxgine.desktop.in`
+- `~/.local/share/icons/hicolor/512x512/apps/verxgine.png`: the icon
+
+`./install.sh --uninstall` removes them again. To copy the program somewhere
+instead (for a package, for example): `cmake --install build --prefix <dir>`.
 
 Tests: `cd build && ctest` (the engine tests use VerXhess and Stockfish when
 they are installed and skip them otherwise).

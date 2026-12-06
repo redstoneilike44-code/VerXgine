@@ -100,7 +100,17 @@ qt_add_executable(verxgine_enginetest tests/engine_test.cpp)
 target_link_libraries(verxgine_enginetest PRIVATE verxgine_ui Qt6::Test)
 add_test(NAME engines COMMAND verxgine_enginetest -platform offscreen)
 
-# Install: binary, launcher entry and icon. The desktop file name matches
+# For your own user, without root: "cmake --build build --target install-launcher"
+# runs install.sh, which puts a "verxgine" command in ~/.local/bin (running the
+# binary built here), a launcher entry and the icon in ~/.local/share.
+add_custom_target(install-launcher
+    COMMAND "${CMAKE_SOURCE_DIR}/install.sh" --build-dir "${CMAKE_BINARY_DIR}"
+    DEPENDS verxgine
+    VERBATIM
+    USES_TERMINAL
+    COMMENT "Installing the VerXgine launcher for this user")
+
+# System or package install (copies the binary): binary, launcher entry and icon. The desktop file name matches
 # QGuiApplication::setDesktopFileName("verxgine"), so the window gets the icon.
 include(GNUInstallDirs)
 install(TARGETS verxgine RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

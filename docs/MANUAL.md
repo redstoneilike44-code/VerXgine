@@ -18,7 +18,8 @@ cmake -B build && cmake --build build -j16
 ./build/verxgine
 ```
 
-To put VerXgine in the application launcher (with its icon):
+To put VerXgine in the application launcher for your user, run `./install.sh`
+(see the README). To copy the program into a prefix instead:
 
 ```sh
 cmake --install build --prefix ~/.local     # or: sudo cmake --install build
