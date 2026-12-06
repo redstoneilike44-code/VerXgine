@@ -1,0 +1,14 @@
+Chess piece images (bB.svg ... wR.svg)
+======================================
+
+Author:  Colin M.L. Burnett ("cburnett" set, Wikimedia Commons)
+Source:  https://commons.wikimedia.org/wiki/Category:SVG_chess_pieces
+         (copied from the SVG data shipped with python-chess 1.11.2)
+
+The author releases these images under several free licenses, including the
+GNU General Public License, version 2 or (at your option) any later version.
+VerXgine uses them under the GPL (version 3 or later, compatible with the
+"or any later version" grant). The full GPL-2.0 text is in GPL-2.0.txt; the
+GPL-3.0 text is in the LICENSE file at the root of this project.
+
+Changes: each <g> element was wrapped in a standalone 45x45 <svg> document.
