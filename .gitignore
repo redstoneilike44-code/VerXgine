@@ -31,3 +31,6 @@ vgcore.*
 *.key
 .claude/
 *.local.*
+
+# The author's private working notes
+VERXGINE_PROMPT.md
