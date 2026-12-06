@@ -274,6 +274,70 @@ void anarchyTests()
     check(p.cheapestAttacker(60, White) == parseSquare("d8"), "adjacent queen attacks");
 }
 
+void loadTests()
+{
+    std::printf("Loading\n");
+    // An anarchy game as VerXgine writes it: illegal moves, the referee's capture.
+    Game g;
+    auto force = [&](const char *uci) {
+        const Position &pos = g.position();
+        Move m = Move::fromUci(uci);
+        Position next = pos;
+        next.makeAnarchyMove(m);
+        g.playForced(m, anarchySan(pos, m), false, next);
+    };
+    force("b1h7");
+    g.play(parseSan(g.position(), "e5"));
+    g.play(parseSan(g.position(), "Nxf8"));
+    g.play(parseSan(g.position(), "Qh4"));
+    force("f2f3");
+    {
+        // The referee's capture, forced like the controller does.
+        const Position &pos = g.position();
+        Move m = Move::fromUci("h4e1");
+        Position next = pos;
+        next.makeAnarchyMove(m);
+        g.playForced(m, "Qxe1", true, next);
+    }
+    g.setResult(Result::BlackWins, Termination::KingCaptured);
+    PgnGame out;
+    out.game = g;
+    out.setTag("White", "Human");
+    out.setTag("Variant", "VerXgine anarchy");
+    out.comments = {"", "+0.20/12 0.50s", "", "", "", "referee captures the hanging king"};
+    const std::string text = writePgn(out);
+
+    std::vector<PgnGame> in;
+    std::string error;
+    const bool ok = readPgn(text + text, in, &error);
+    check(ok && in.size() == 2, "anarchy PGN reads back (twice in one file) " + error);
+    if (!ok || in.empty())
+        return;
+    const Game &r = in[0].game;
+    check(r.plyCount() == 6 && r.position().fen() == g.position().fen(), "same final position: " + r.position().fen());
+    check(!r.moves()[0].legal && r.moves()[1].legal && !r.moves()[4].legal, "illegal moves stay marked");
+    check(r.result() == Result::BlackWins && r.termination() == Termination::KingCaptured, "result and termination restored");
+    check(in[0].comments.size() >= 6 && in[0].comments[1] == "+0.20/12 0.50s"
+              && in[0].comments[5] == "referee captures the hanging king",
+          "comments kept, our illegal-move notes dropped");
+    check(writePgn(in[0]) == text, "writing it again gives the same text");
+
+    // Positions normal chess cannot have.
+    struct Case { const char *fen, *problem; };
+    const Case cases[] = {
+        {Position::StartFen, ""},
+        {"8/8/8/8/8/8/8/4K3 w - - 0 1", "Black has no king"},
+        {"k3k3/8/8/8/8/8/8/4K3 w - - 0 1", "Black has 2 kings"},
+        {"4k3/8/8/8/8/8/8/P3K3 w - - 0 1", "White has a pawn on the first or last rank"},
+        {"4k3/4Q3/8/8/8/8/8/4K3 w - - 0 1", "Black's king can be captured (the side not to move is in check)"},
+    };
+    for (const Case &c : cases) {
+        Position p;
+        p.setFen(c.fen);
+        check(p.problem() == c.problem, std::string(c.fen) + " -> \"" + p.problem() + "\"");
+    }
+}
+
 void divide(int depth, const std::string &fen)
 {
     Position pos;
@@ -303,6 +367,7 @@ int main(int argc, char **argv)
     gameEndTests();
     pgnTests();
     anarchyTests();
+    loadTests();
     perftTests();
     std::printf("\n%s (%d failure%s)\n", failures ? "FAILED" : "ALL PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=VerXgine
+GenericName=Chess GUI
+Comment=Play chess against UCI engines, or watch them play
+Exec=verxgine
+Icon=verxgine
+Terminal=false
+Categories=Game;BoardGame;
+Keywords=chess;uci;engine;stockfish;

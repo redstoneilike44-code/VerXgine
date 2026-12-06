@@ -344,6 +344,32 @@ Square Position::cheapestAttacker(Square target, Color by) const
     return NoSquare;
 }
 
+std::string Position::problem() const
+{
+    for (Color c : {White, Black}) {
+        const std::string name = c == White ? "White" : "Black";
+        int kings = 0, pawns = 0, pieces = 0;
+        for (Square s = 0; s < 64; ++s) {
+            if (board_[s] == NoPiece || colorOf(board_[s]) != c)
+                continue;
+            ++pieces;
+            kings += typeOf(board_[s]) == King;
+            if (typeOf(board_[s]) == Pawn) {
+                ++pawns;
+                if (rankOf(s) == 0 || rankOf(s) == 7)
+                    return name + " has a pawn on the first or last rank";
+            }
+        }
+        if (kings != 1)
+            return name + " has " + (kings == 0 ? std::string("no king") : std::to_string(kings) + " kings");
+        if (pawns > 8 || pieces > 16)
+            return name + " has too many pieces";
+    }
+    if (isAttacked(kingSquare(opposite(side_)), side_))
+        return std::string(side_ == White ? "Black" : "White") + "'s king can be captured (the side not to move is in check)";
+    return {};
+}
+
 bool Position::isInsufficientMaterial() const
 {
     int minors = 0, knights = 0;

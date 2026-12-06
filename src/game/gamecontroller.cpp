@@ -77,6 +77,7 @@ void GameController::newGame(const GameSetup &setup)
     clockRunning_ = false;
 
     setup_ = setup;
+    loaded_.reset();
     game_.reset(setup.start);
     moveInfo_.clear();
     moveTimes_.clear();
@@ -147,6 +148,67 @@ void GameController::stopGame()
     if (!running_)
         return;
     finish(Result::Unfinished, Termination::Adjourned);
+}
+
+void GameController::loadGame(const PgnGame &pgn)
+{
+    if (running_)
+        finish(Result::Unfinished, Termination::Adjourned);
+    destroyEngines();
+    setup_ = GameSetup();
+    setup_.start = pgn.game.startPosition();
+    setup_.anarchy = pgn.tag("Variant") == "VerXgine anarchy";
+    loaded_ = pgn;
+    game_ = pgn.game;
+    running_ = startingEngines_ = clockRunning_ = false;
+    remaining_ = {0, 0};
+    searchInfo_.reset();
+    refereePlies_.clear();
+    moveInfo_.assign(game_.plyCount(), std::nullopt);
+    moveTimes_.assign(game_.plyCount(), -1);
+    startTime_ = QDateTime::currentDateTime();
+    static const QRegularExpression evalRe(R"(^([+-])(M?)(\d+(?:\.\d+)?)/(\d+))");
+    for (int ply = 1; ply <= game_.plyCount() && ply <= int(pgn.comments.size()); ++ply) {
+        const QString c = QString::fromStdString(pgn.comments[ply - 1]);
+        if (c == "referee captures the hanging king")
+            refereePlies_.insert(ply);
+        // Our own comment format, eval from White's view: "+0.35/16 1.2s", "-M3/20".
+        const QRegularExpressionMatch m = evalRe.match(c);
+        if (!m.hasMatch())
+            continue;
+        SearchInfo info;
+        info.hasScore = true;
+        info.mate = !m.captured(2).isEmpty();
+        const double v = m.captured(3).toDouble() * (m.captured(1) == "-" ? -1 : 1);
+        const int white = info.mate ? int(v) : qRound(v * 100);
+        // SearchInfo scores are from the mover's view, as engines send them.
+        info.score = game_.positionAt(ply - 1).sideToMove() == White ? white : -white;
+        info.depth = m.captured(4).toInt();
+        moveInfo_[ply - 1] = info;
+    }
+    viewPly_ = game_.plyCount();
+    emit movesChanged();
+    emit viewChanged();
+}
+
+std::optional<Color> GameController::resigningSide() const
+{
+    if (!running_ || startingEngines_ || game_.isOver())
+        return std::nullopt;
+    switch (mode()) {
+    case Mode::HumanVsHuman: return game_.position().sideToMove();
+    case Mode::HumanVsEngine: return setup_.isHuman(White) ? White : Black;
+    default: return std::nullopt;
+    }
+}
+
+void GameController::resign()
+{
+    if (auto side = resigningSide()) {
+        stopClock();  // charges the thinking time; may itself end the game on time
+        if (running_)
+            loseFor(*side, Termination::Resignation);
+    }
 }
 
 void GameController::setViewPly(int ply)
@@ -425,6 +487,8 @@ void GameController::finish(Result result, Termination why)
 
 PgnGame GameController::toPgn() const
 {
+    if (loaded_)
+        return *loaded_;  // saved again as it was read
     PgnGame pgn;
     pgn.game = game_;
     // No host or user names: a PGN gets shared, and "Human" says enough.
@@ -482,7 +546,7 @@ QString GameController::pgnText() const
 QString GameController::suggestedFileName() const
 {
     auto part = [&](Color c) {
-        QString n = setup_.isHuman(c) ? QStringLiteral("Human") : setup_.engines[c]->name;
+        QString n = loaded_ ? playerName(c) : setup_.isHuman(c) ? QStringLiteral("Human") : setup_.engines[c]->name;
         return n.replace(QRegularExpression("[^A-Za-z0-9._-]+"), "_");
     };
     return QStringLiteral("%1_vs_%2_%3.pgn")
@@ -518,6 +582,10 @@ bool GameController::isClockRunning(Color c) const
 
 QString GameController::playerName(Color c) const
 {
+    if (loaded_) {
+        const std::string n = loaded_->tag(c == White ? "White" : "Black");
+        return n.empty() || n == "?" ? (c == White ? "White" : "Black") : QString::fromStdString(n);
+    }
     if (setup_.engines[c])
         return setup_.engines[c]->name;
     if (mode() == Mode::HumanVsEngine)
@@ -530,6 +598,8 @@ QString GameController::statusText() const
     if (!game_.isOver()) {
         if (startingEngines_)
             return "Starting engines…";
+        if (loaded_)
+            return QStringLiteral("Loaded game  ·  %1 vs %2  ·  no result").arg(playerName(White), playerName(Black));
         if (!running_)
             return "Game stopped";
         Color side = game_.position().sideToMove();
@@ -545,9 +615,16 @@ QString GameController::statusText() const
     QString result = QString::fromStdString(resultString(game_.result()));
     QString reason = QString::fromStdString(terminationText(game_.termination()));
     QString who;
+    // Same name on both sides ("Human" vs "Human", an engine against itself): say the color.
+    const bool sameNames = playerName(White) == playerName(Black);
+    auto winner = [&](Color c) {
+        if (playerName(c) == "You")
+            return QStringLiteral("You win");
+        return (sameNames ? (c == White ? QStringLiteral("White") : QStringLiteral("Black")) : playerName(c)) + " wins";
+    };
     switch (game_.result()) {
-    case Result::WhiteWins: who = playerName(White) == "You" ? "You win" : playerName(White) + " wins"; break;
-    case Result::BlackWins: who = playerName(Black) == "You" ? "You win" : playerName(Black) + " wins"; break;
+    case Result::WhiteWins: who = winner(White); break;
+    case Result::BlackWins: who = winner(Black); break;
     default: who = "Draw"; break;
     }
     return reason.isEmpty() ? QStringLiteral("%1  ·  %2").arg(result, who)

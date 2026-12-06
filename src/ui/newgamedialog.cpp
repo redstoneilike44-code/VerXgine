@@ -39,8 +39,8 @@ NewGameDialog::NewGameDialog(const QList<EngineConfig> &engines, QWidget *parent
     v->addWidget(modeBox);
 
     // Players.
-    auto *playersBox = new QGroupBox("Players");
-    auto *form = new QFormLayout(playersBox);
+    playersBox_ = new QGroupBox("Players");
+    auto *form = new QFormLayout(playersBox_);
     humanColor_ = new QComboBox;
     humanColor_->addItems({"White", "Black", "Random"});
     humanColorLabel_ = new QLabel("You play");
@@ -55,7 +55,16 @@ NewGameDialog::NewGameDialog(const QList<EngineConfig> &engines, QWidget *parent
     engine2Label_ = new QLabel("Black engine");
     form->addRow(engine1Label_, engine1_);
     form->addRow(engine2Label_, engine2_);
-    v->addWidget(playersBox);
+    v->addWidget(playersBox_);
+
+    // Start position: only shown when the board holds something else.
+    startBox_ = new QGroupBox("Start from");
+    auto *startLayout = new QVBoxLayout(startBox_);
+    start_ = new QComboBox;
+    start_->addItems({"Standard start position", "The position on the board"});
+    startLayout->addWidget(start_);
+    startBox_->setVisible(false);
+    v->addWidget(startBox_);
 
     // Time control.
     auto *tcBox = new QGroupBox("Time control");
@@ -104,6 +113,8 @@ NewGameDialog::NewGameDialog(const QList<EngineConfig> &engines, QWidget *parent
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Ok)->setText("Start");
+    connect(anarchy_, &QCheckBox::toggled, this, &NewGameDialog::updateEnabled);
+    connect(start_, &QComboBox::currentIndexChanged, this, &NewGameDialog::updateEnabled);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     v->addWidget(buttons);
@@ -130,6 +141,7 @@ void NewGameDialog::updateEnabled()
     const bool eve = m == GameController::Mode::EngineVsEngine;
     const bool haveEngines = !engines_.isEmpty();
 
+    playersBox_->setVisible(hve || eve);  // You vs You has nothing to choose
     humanColorLabel_->setVisible(hve);
     humanColor_->setVisible(hve);
     engine1Label_->setText(eve ? "White engine" : "Engine");
@@ -146,9 +158,14 @@ void NewGameDialog::updateEnabled()
     clockMinutes_->setEnabled(tcClock_->isChecked());
     clockIncrement_->setEnabled(tcClock_->isChecked());
 
-    hint_->setText((hve || eve) && !haveEngines
-                       ? "No engines configured. Add one under Engines → Manage engines."
-                       : QString());
+    QString hint;
+    if ((hve || eve) && !haveEngines)
+        hint = "No engines configured. Add one under Engines → Manage engines.";
+    else if (start_->currentIndex() == 1 && !anarchy_->isChecked()
+             && !shown_.problem().empty())
+        hint = "This position is not legal chess (" + QString::fromStdString(shown_.problem())
+               + "). Tick Anarchy mode to play it anyway.";
+    hint_->setText(hint);
     hint_->setVisible(!hint_->text().isEmpty());
     adjustSize();
 }
@@ -177,13 +194,26 @@ GameSetup NewGameDialog::setup() const
         s.timeControl = TimeControl::clock(qRound64(clockMinutes_->value() * 60000),
                                            qRound64(clockIncrement_->value() * 1000));
     s.anarchy = anarchy_->isChecked();
+    if (start_->currentIndex() == 1)
+        s.start = shown_;
     return s;
+}
+
+void NewGameDialog::offerPosition(const Position &pos, bool preselect)
+{
+    shown_ = pos;
+    if (pos.fen() == Position::StartFen)
+        return;
+    startBox_->setVisible(true);
+    start_->setItemText(1, "The position on the board  (" + QString::fromStdString(pos.fen()).section(' ', 0, 1) + ")");
+    start_->setCurrentIndex(preselect ? 1 : 0);
+    updateEnabled();
 }
 
 void NewGameDialog::accept()
 {
     const auto m = mode();
-    if (m != GameController::Mode::HumanVsHuman && engines_.isEmpty())
+    if (!hint_->text().isEmpty())
         return;  // the hint already says why
     // Pick the random color once, so setup() and viewerColor() agree.
     randomColor_ = QRandomGenerator::global()->bounded(2) ? Black : White;

@@ -15,6 +15,7 @@ class BoardWidget;
 class EngineDebugWidget;
 class EngineOutputWidget;
 class MoveListWidget;
+class QAction;
 class QDockWidget;
 class QLabel;
 class QPlainTextEdit;
@@ -34,6 +35,18 @@ public:
     void setFlipped(bool flipped);  // board, eval bar and clock order together
     // Writes the current game as PGN (what Game -> Save PGN does after its file dialog).
     bool saveGameTo(const QString &path, QString *error) const;
+    // Game -> Load PGN without the file dialog; asks which game when the file has several.
+    bool loadPgnFile(const QString &path);
+    // Game -> Paste FEN without the clipboard. A position that is not legal chess
+    // is offered in anarchy mode (`askAnarchy` = false: answer yes without asking).
+    bool pasteFen(const QString &fen, bool askAnarchy = true);
+    // Where every finished or stopped game is appended (Game -> Save games automatically).
+    QString autoSavePath() const { return autoSavePath_; }
+
+protected:
+    void closeEvent(QCloseEvent *e) override;
+    void dragEnterEvent(QDragEnterEvent *e) override;
+    void dropEvent(QDropEvent *e) override;
 
 private:
     void createMenus();
@@ -42,6 +55,11 @@ private:
     void showAbout();
     void showNewGameDialog();
     void savePgn();
+    void loadPgn();
+    void showLoadedGame();
+    void autoSave();
+    void updateTitle();
+    void showShortcuts();
     void showEngineManager();
     std::optional<Evaluation> evaluationAt(int ply) const;
 
@@ -66,4 +84,7 @@ private:
     QDockWidget *debugDock_ = nullptr;
     EngineDebugWidget *debug_ = nullptr;
     QTimer *clockTimer_ = nullptr;
+    QAction *resignAction_ = nullptr;
+    QAction *autoSaveAction_ = nullptr;
+    QString autoSavePath_;
 };

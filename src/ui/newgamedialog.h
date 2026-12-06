@@ -18,6 +18,10 @@ class NewGameDialog : public QDialog {
 public:
     NewGameDialog(const QList<EngineConfig> &engines, QWidget *parent = nullptr);
 
+    // Offers "the position on the board" as the start, besides the standard one.
+    // `preselect`: choose it by default (e.g. right after Paste FEN).
+    void offerPosition(const chess::Position &pos, bool preselect);
+
     GameSetup setup() const;
     // Which side the board should face: the human's color, or White.
     chess::Color viewerColor() const { return viewer_; }
@@ -38,6 +42,9 @@ private:
     QRadioButton *tcNone_, *tcMoveTime_, *tcClock_;
     QDoubleSpinBox *moveTime_, *clockMinutes_, *clockIncrement_;
     QCheckBox *anarchy_;
+    class QGroupBox *startBox_, *playersBox_;
+    QComboBox *start_;
+    chess::Position shown_;
     QLabel *hint_;
     chess::Color viewer_ = chess::White;
     mutable chess::Color randomColor_ = chess::White;

@@ -1,6 +1,7 @@
 // GUI tests: real mouse events on the board widget, wired to a GameController
 // the same way the main window does it. Runs offscreen.
 // Set VERXGINE_SHOT_DIR=/some/dir to also save screenshots of interesting states.
+#include "chess/pgn.h"
 #include "game/gamecontroller.h"
 #include "ui/boardwidget.h"
 #include "ui/enginedebugwidget.h"
@@ -15,6 +16,9 @@
 #include <QComboBox>
 #include <QCheckBox>
 #include <QFile>
+#include <QInputDialog>
+#include <QMessageBox>
+#include <QTimer>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -546,6 +550,130 @@ private slots:
         const QString text = QString::fromUtf8(f.readAll());
         QVERIFY(text.contains("[Event \"VerXgine game\"]"));
         QVERIFY(text.contains("1. e4 e5 *"));
+    }
+
+    void loadPgnAndAutoSave()
+    {
+        QTemporaryDir tmp;
+        MainWindow w(tmp.filePath("engines.json"));
+        QCOMPARE(w.autoSavePath(), tmp.filePath("games.pgn"));  // tests never touch the real collection
+        GameController *c = w.controller();
+
+        // Two finished games go to the auto-save file.
+        for (const char *m : {"f2f3", "e7e5", "g2g4", "d8h4"})
+            QVERIFY(c->playHumanMove(Move::fromUci(m)));
+        GameSetup s;
+        s.anarchy = true;
+        w.startGame(s, White);
+        for (const char *m : {"b1h7", "e7e5", "h7f8", "d8h4", "f2f3"})
+            QVERIFY(c->playHumanMove(Move::fromUci(m)));
+        QVERIFY(QFile::exists(w.autoSavePath()));
+
+        // Several games: the picker comes up with the newest preselected.
+        QString offered;
+        QTimer::singleShot(0, this, [&] {
+            auto *dlg = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dlg);
+            offered = dlg->textValue();
+            dlg->accept();
+        });
+        QVERIFY(w.loadPgnFile(w.autoSavePath()));
+        QVERIFY2(offered.startsWith("2.  Human – Human   0-1"), qPrintable(offered));
+        QVERIFY(c->isLoadedGame());
+        QVERIFY(!c->isRunning());
+        QCOMPARE(c->game().plyCount(), 6);
+        QVERIFY(!c->game().moves()[0].legal);
+        QVERIFY(c->isRefereeMove(6));
+        QVERIFY(c->game().termination() == Termination::KingCaptured);
+        QCOMPARE(c->statusText(), QString("0-1  ·  Black wins by king captured"));
+        QVERIFY(c->humanMoves().empty());  // a loaded game is for looking at
+        QCOMPARE(w.windowTitle(), QString("Human vs Human — VerXgine"));
+        w.resize(1280, 860);
+        w.show();
+        QTest::qWait(50);
+        shot("loaded_game", &w);
+        c->setViewPly(2);
+        QCOMPARE(c->viewPly(), 2);
+
+        // A loaded game is not auto-saved again, and Save PGN writes it back unchanged.
+        QString error;
+        QVERIFY(w.saveGameTo(tmp.filePath("again.pgn"), &error));
+        std::vector<PgnGame> again;
+        QFile f(tmp.filePath("again.pgn"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QVERIFY(readPgn(f.readAll().toStdString(), again));
+        QCOMPARE(again.size(), size_t(1));
+        QCOMPARE(again[0].game.position().fen(), c->game().position().fen());
+    }
+
+    void loadPgnEvalBar()
+    {
+        QTemporaryDir tmp;
+        QFile f(tmp.filePath("one.pgn"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("[White \"VerXhess\"]\n[Black \"Stockfish\"]\n[Result \"*\"]\n\n"
+                "1. e4 {+0.30/18 1.00s} e5 {-2.50/20 1.10s} 2. Qh5 {+M3/30 0.5s} *\n");
+        f.close();
+        MainWindow w(tmp.filePath("engines.json"));
+        QVERIFY(w.loadPgnFile(f.fileName()));
+        GameController *c = w.controller();
+        QCOMPARE(c->playerName(White), QString("VerXhess"));
+        QCOMPARE(c->statusText(), QString("Loaded game  ·  VerXhess vs Stockfish  ·  no result"));
+        // Comments are from White's view, SearchInfo from the mover's: Black's -2.50 is +250 for Black.
+        QCOMPARE(c->moveInfo(1)->score, 30);
+        QCOMPARE(c->moveInfo(2)->score, 250);
+        QCOMPARE(c->moveInfo(2)->depth, 20);
+        QVERIFY(c->moveInfo(3)->mate && c->moveInfo(3)->score == 3);
+        QVERIFY(!w.loadPgnFile(tmp.filePath("missing.pgn")));
+    }
+
+    void pasteFenAndResign()
+    {
+        QTemporaryDir tmp;
+        MainWindow w(tmp.filePath("engines.json"));
+        GameController *c = w.controller();
+        QVERIFY(!w.pasteFen("not a fen"));
+        QVERIFY(w.pasteFen("  4k3/8/8/8/8/8/4P3/4K3 b - - 0 1\n"));
+        QCOMPARE(QString::fromStdString(c->game().position().fen()), QString("4k3/8/8/8/8/8/4P3/4K3 b - - 0 1"));
+        QVERIFY(!c->setup().anarchy);
+        QVERIFY(c->playHumanMove(Move::fromUci("e8d7")));  // Black to move first
+        // Not legal chess (two white kings): played in anarchy mode.
+        QVERIFY(w.pasteFen("4k3/8/8/8/8/8/8/K3K3 w - - 0 1", false));
+        QVERIFY(c->setup().anarchy);
+
+        // Resign: in You vs You the side to move gives up.
+        w.startGame(GameSetup(), White);
+        QVERIFY(c->resigningSide() == White);
+        QVERIFY(c->playHumanMove(Move::fromUci("e2e4")));
+        QVERIFY(c->resigningSide() == Black);
+        c->resign();
+        QVERIFY(c->game().result() == Result::WhiteWins);
+        QVERIFY(c->game().termination() == Termination::Resignation);
+        QVERIFY(!c->resigningSide());
+    }
+
+    void newGameFromShownPosition()
+    {
+        Position p;
+        p.setFen("4k3/8/8/8/8/8/8/K3K3 w - - 0 1");
+        NewGameDialog dlg({});
+        dlg.offerPosition(p, true);
+        dlg.findChild<QRadioButton *>()->setChecked(true);  // You vs You
+        auto *anarchy = dlg.findChild<QCheckBox *>();
+        anarchy->setChecked(false);
+        auto hint = [&] {
+            for (QLabel *l : dlg.findChildren<QLabel *>())
+                if (l->text().startsWith("This position is not legal"))
+                    return true;
+            return false;
+        };
+        QVERIFY(hint());
+        dlg.show();
+        QApplication::processEvents();
+        shot("newgame_position", &dlg);
+        anarchy->setChecked(true);
+        QVERIFY(!hint());
+        QCOMPARE(dlg.setup().start.fen(), p.fen());
     }
 };
 

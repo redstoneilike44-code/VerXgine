@@ -72,3 +72,11 @@ add_test(NAME gui COMMAND verxgine_guitest -platform offscreen)
 qt_add_executable(verxgine_enginetest tests/engine_test.cpp)
 target_link_libraries(verxgine_enginetest PRIVATE verxgine_ui Qt6::Test)
 add_test(NAME engines COMMAND verxgine_enginetest -platform offscreen)
+
+# Install: binary, launcher entry and icon. The desktop file name matches
+# QGuiApplication::setDesktopFileName("verxgine"), so the window gets the icon.
+include(GNUInstallDirs)
+install(TARGETS verxgine RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES resources/verxgine.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES verxgine_logo.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps
+        RENAME verxgine.png)

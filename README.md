@@ -17,6 +17,12 @@ cmake -B build && cmake --build build -j16
 ./build/verxgine
 ```
 
+To put VerXgine in the application launcher (with its icon):
+
+```sh
+cmake --install build --prefix ~/.local     # or: sudo cmake --install build
+```
+
 ## Tests
 
 ```sh
@@ -88,6 +94,22 @@ Game → Save PGN (Ctrl+S) writes the current game, running or finished, to a
 moves carry a comment `{eval/depth time}` (eval from White's side), e.g.
 `{+0.56/13 0.59s}`. Humans are named "Human" in the tags.
 
+**Every game is saved automatically** when it ends or is stopped (also when you
+quit during a game): it is appended to `~/.local/share/verxgine/games.pgn`.
+Game → Open saved games lists them; Game → Save games automatically turns it off.
+
+## Loading games and positions
+
+- Game → Load PGN (Ctrl+O), or drop a `.pgn` file on the window. A file with
+  several games asks which one. Loaded games are for browsing: the eval bar
+  follows VerXgine's `{eval/depth}` comments, and anarchy games load back with
+  their illegal moves and referee captures.
+- Game → Copy FEN (Ctrl+Alt+C) copies the position on the board (the browsed one).
+- Game → Paste FEN (Ctrl+Alt+V) sets up a position for You vs You. A position
+  that is not legal chess (two kings, no king, a pawn on the last rank, ...) is
+  offered in anarchy mode. Game → New game then offers "The position on the board"
+  as the start, to play it against an engine.
+
 ## Controls
 
 - Click a piece, then a target square, or drag it. Cyan dots show the legal moves.
@@ -95,6 +117,8 @@ moves carry a comment `{eval/depth time}` (eval from White's side), e.g.
 - Left/Right, Home/End or a click in the move list browse the game. While browsing,
   the board is read-only (press End to get back to the game).
 - Ctrl+F flips the board, Ctrl+D toggles the engine debug panel, Ctrl+N starts a new game.
+- Game → Resign (Ctrl+R) in games with a human player.
+- Help → Keyboard shortcuts (F1) lists them all. The window remembers its size and panels.
 
 ## Roadmap
 
@@ -105,7 +129,7 @@ moves carry a comment `{eval/depth time}` (eval from White's side), e.g.
 5. Engine vs Engine, clocks, eval bar, engine output, debug panel ✔
 6. Engine manager with options ✔
 7. Anarchy mode ✔
-8. PGN save/load, FEN copy/paste, polish
+8. PGN save/load, FEN copy/paste, polish ✔
 
 ## Layout
 

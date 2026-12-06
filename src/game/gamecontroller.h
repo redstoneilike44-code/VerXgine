@@ -45,6 +45,14 @@ public:
     void newGame(const chess::Position &start = chess::Position());  // You vs You, no clock
     // Ends a running game without a result ("*"), e.g. to stop an engine game.
     void stopGame();
+    // Shows a game read from a PGN: browsable, not running. Names, the eval bar
+    // (from "+0.35/16" comments) and anarchy marks come from the PGN.
+    void loadGame(const chess::PgnGame &pgn);
+    bool isLoadedGame() const { return loaded_.has_value(); }
+    // The side a "Resign" click gives up for: the human in You vs Engine, the side
+    // to move in You vs You; nullopt when nobody can resign now.
+    std::optional<chess::Color> resigningSide() const;
+    void resign();
 
     bool isRunning() const { return running_; }
     bool isStartingEngines() const { return startingEngines_; }
@@ -129,6 +137,7 @@ private:
     std::vector<std::optional<SearchInfo>> moveInfo_;  // parallel to game_.moves()
     std::optional<SearchInfo> searchInfo_;              // the running search's latest scored line
     QSet<int> refereePlies_;
+    std::optional<chess::PgnGame> loaded_;  // the PGN as read, for names and saving again
     std::vector<qint64> moveTimes_;  // thinking time per move in ms, parallel to game_.moves()
     QElapsedTimer moveTimer_;         // runs during every turn, with or without a clock
     QDateTime startTime_;

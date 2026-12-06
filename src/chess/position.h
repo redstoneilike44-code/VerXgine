@@ -56,6 +56,11 @@ public:
     // Does the piece on `from` attack `target` (with the board as it is)?
     bool attacksFrom(Square from, Square target) const;
 
+    // Why this position cannot occur in normal chess ("Black has 2 kings", "White
+    // pawn on the first or last rank", "the side not to move is in check"), or ""
+    // if it can be played normally. Anarchy mode plays any position.
+    std::string problem() const;
+
     bool isCapture(const Move &m) const;
     bool isInsufficientMaterial() const;
 

@@ -9,7 +9,14 @@
 #include "ui/newgamedialog.h"
 #include "ui/theme.h"
 
+#include "chess/pgn.h"
+
 #include <QApplication>
+#include <QCloseEvent>
+#include <QFile>
+#include <QInputDialog>
+#include <QMessageBox>
+#include <QMimeData>
 #include <QClipboard>
 #include <QDir>
 #include <QFileDialog>
@@ -104,6 +111,12 @@ MainWindow::MainWindow(const QString &engineStorePath, QWidget *parent)
 {
     setWindowTitle("VerXgine");
     resize(1280, 860);
+    setAcceptDrops(true);  // drop a .pgn file to load it
+    // Tests pass their own engine list: keep their auto-saved games next to it,
+    // out of the user's real collection.
+    autoSavePath_ = engineStorePath == EngineStore::defaultPath()
+                        ? QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/verxgine/games.pgn"
+                        : QFileInfo(engineStorePath).absolutePath() + "/games.pgn";
 
     controller_ = new GameController(this);
     board_ = new BoardWidget;
@@ -129,6 +142,12 @@ MainWindow::MainWindow(const QString &engineStorePath, QWidget *parent)
     resizeDocks({debugDock_}, {170}, Qt::Vertical);
 
     createMenus();
+    // Window size, dock and panel layout as the user left them.
+    QSettings st;
+    restoreGeometry(st.value("window/geometry").toByteArray());
+    restoreState(st.value("window/state").toByteArray());
+    connect(controller_, &GameController::gameOver, this, &MainWindow::autoSave);
+    connect(controller_, &GameController::movesChanged, this, &MainWindow::updateTitle);
 
     connect(board_, &BoardWidget::moveChosen, controller_, &GameController::playHumanMove);
     connect(moveList_, &MoveListWidget::plyClicked, controller_, &GameController::setViewPly);
@@ -244,7 +263,6 @@ QWidget *MainWindow::createNavigationBar()
 
 void MainWindow::createMenus()
 {
-    // Entries for later milestones exist now but stay disabled, so the menu layout is final.
     QMenu *game = menuBar()->addMenu("&Game");
     game->addAction("&New game...", QKeySequence::New, this, &MainWindow::showNewGameDialog);
     game->addAction("S&top game", QKeySequence(Qt::CTRL | Qt::Key_Period), controller_,
@@ -255,12 +273,36 @@ void MainWindow::createMenus()
         QApplication::clipboard()->setText(controller_->pgnText());
         statusBar()->showMessage("PGN copied to the clipboard.", 5000);
     });
-    game->addAction("&Load PGN...", QKeySequence::Open)->setEnabled(false);
+    game->addAction("&Load PGN...", QKeySequence::Open, this, &MainWindow::loadPgn);
+    autoSaveAction_ = game->addAction("Save games &automatically");
+    autoSaveAction_->setCheckable(true);
+    autoSaveAction_->setChecked(QSettings().value("autoSave", true).toBool());
+    autoSaveAction_->setToolTip("Every finished or stopped game is added to " + autoSavePath_);
+    connect(autoSaveAction_, &QAction::toggled, this, [](bool on) { QSettings().setValue("autoSave", on); });
+    game->addAction("Open saved &games...", this, [this] {
+        if (QFile::exists(autoSavePath_))
+            loadPgnFile(autoSavePath_);
+        else
+            showMessage("No games saved yet. They go to " + autoSavePath_);
+    });
     game->addSeparator();
-    game->addAction("&Copy FEN")->setEnabled(false);
-    game->addAction("&Paste FEN")->setEnabled(false);
+    game->addAction("&Copy FEN", QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_C), this, [this] {
+        // The position on the board, which may be an earlier one while browsing.
+        const QString fen = QString::fromStdString(controller_->game().positionAt(controller_->viewPly()).fen());
+        QApplication::clipboard()->setText(fen);
+        statusBar()->showMessage("FEN copied: " + fen, 6000);
+    });
+    game->addAction("&Paste FEN", QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_V), this,
+                    [this] { pasteFen(QApplication::clipboard()->text()); });
     game->addSeparator();
-    game->addAction("&Quit", QKeySequence::Quit, qApp, &QApplication::quit);
+    resignAction_ = game->addAction("&Resign", QKeySequence(Qt::CTRL | Qt::Key_R), this, [this] {
+        if (QMessageBox::question(this, "Resign", "Resign this game?") == QMessageBox::Yes)
+            controller_->resign();
+    });
+    resignAction_->setEnabled(false);
+    game->addSeparator();
+    // close(), not qApp->quit(): the running-game question and auto-save live in closeEvent.
+    game->addAction("&Quit", QKeySequence::Quit, this, &QWidget::close);
 
     QMenu *engines = menuBar()->addMenu("&Engines");
     engines->addAction("&Manage engines...", QKeySequence(Qt::CTRL | Qt::Key_E), this,
@@ -280,6 +322,7 @@ void MainWindow::createMenus()
     view->addAction(debug);
 
     QMenu *help = menuBar()->addMenu("&Help");
+    help->addAction("&Keyboard shortcuts", QKeySequence(Qt::Key_F1), this, &MainWindow::showShortcuts);
     help->addAction("&About VerXgine", this, &MainWindow::showAbout);
 }
 
@@ -292,7 +335,7 @@ void MainWindow::onMovesChanged()
     moveList_->setGame(game, referee);
     // Illegal and referee moves blink red on the board.
     const int n = game.plyCount();
-    if (n > 0 && (!game.moves()[n - 1].legal || controller_->isRefereeMove(n)))
+    if (n > 0 && !controller_->isLoadedGame() && (!game.moves()[n - 1].legal || controller_->isRefereeMove(n)))
         board_->flashMove(game.moves()[n - 1].move);
 }
 
@@ -315,6 +358,7 @@ void MainWindow::refreshView()
     if (!controller_->isAtLatestPly())
         status += QStringLiteral("   (viewing move %1 of %2)").arg(ply).arg(game.plyCount());
     statusLabel_->setText(status);
+    resignAction_->setEnabled(controller_->resigningSide().has_value());
     statusLabel_->setStyleSheet(game.isOver() ? QStringLiteral("color: %1;").arg(theme::Yellow.name())
                                               : QString());
 }
@@ -336,6 +380,10 @@ void MainWindow::updateClocks()
 void MainWindow::showNewGameDialog()
 {
     NewGameDialog dlg(engineStore_.engines(), this);
+    // Offer the shown position as the start, preselected right after Paste FEN.
+    const Game &g = controller_->game();
+    dlg.offerPosition(g.positionAt(controller_->viewPly()),
+                      g.plyCount() == 0 && g.startPosition().fen() != Position::StartFen);
     if (dlg.exec() != QDialog::Accepted)
         return;
     startGame(dlg.setup(), dlg.viewerColor());
@@ -346,6 +394,7 @@ void MainWindow::startGame(const GameSetup &setup, Color viewer)
     debug_->clear();
     setFlipped(viewer == Black);
     controller_->newGame(setup);
+    updateTitle();
     // One output panel per engine; none for human players.
     bool any = false;
     for (Color c : {White, Black}) {
@@ -437,6 +486,186 @@ bool MainWindow::saveGameTo(const QString &path, QString *error) const
         return false;
     }
     return true;
+}
+
+void MainWindow::loadPgn()
+{
+    QSettings st;
+    QString dir = st.value("pgn/lastDir", QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)).toString();
+    if (!QDir(dir).exists())
+        dir = QDir::homePath();
+    const QString path = QFileDialog::getOpenFileName(this, "Load PGN", dir, "PGN files (*.pgn);;All files (*)");
+    if (path.isEmpty())
+        return;
+    st.setValue("pgn/lastDir", QFileInfo(path).absolutePath());
+    loadPgnFile(path);
+}
+
+bool MainWindow::loadPgnFile(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        showMessage("Could not open " + path + ": " + f.errorString());
+        return false;
+    }
+    const std::string text = f.readAll().toStdString();
+    std::vector<PgnGame> games;
+    std::string error;
+    const bool ok = readPgn(text, games, &error);
+    if (games.empty()) {
+        showMessage("No game could be read from " + QFileInfo(path).fileName()
+                    + (error.empty() ? QString() : ": " + QString::fromStdString(error)));
+        return false;
+    }
+    int index = 0;
+    if (games.size() > 1) {
+        // Newest last in auto-saved files, so offer the last game first.
+        QStringList items;
+        for (size_t i = 0; i < games.size(); ++i) {
+            const PgnGame &g = games[i];
+            items << QStringLiteral("%1.  %2 – %3   %4   %5 moves   %6")
+                         .arg(i + 1)
+                         .arg(QString::fromStdString(g.tag("White")), QString::fromStdString(g.tag("Black")),
+                              QString::fromStdString(resultString(g.game.result())))
+                         .arg((g.game.plyCount() + 1) / 2)
+                         .arg(QString::fromStdString(g.tag("Date")));
+        }
+        bool chosen = false;
+        const QString item = QInputDialog::getItem(this, "Load PGN",
+                                                   QStringLiteral("%1 games in %2:").arg(games.size()).arg(QFileInfo(path).fileName()),
+                                                   items, int(items.size()) - 1, false, &chosen);
+        if (!chosen)
+            return false;
+        index = int(items.indexOf(item));
+    }
+    controller_->loadGame(games[index]);
+    showLoadedGame();
+    QString msg = "Loaded " + QFileInfo(path).fileName();
+    if (!ok)  // a bad game further on; the ones before it are fine
+        msg += "  (stopped reading at a later game: " + QString::fromStdString(error) + ")";
+    statusBar()->showMessage(msg, 8000);
+    return true;
+}
+
+void MainWindow::showLoadedGame()
+{
+    debug_->clear();
+    for (EngineOutputWidget *w : engineOutput_)
+        w->setVisible(false);
+    noEngineLabel_->setVisible(true);
+    updateTitle();
+}
+
+bool MainWindow::pasteFen(const QString &text, bool askAnarchy)
+{
+    Position pos;
+    const QString fen = text.simplified();
+    if (fen.isEmpty() || !pos.setFen(fen.toStdString())) {
+        showMessage("The clipboard does not hold a valid FEN: " + fen.left(100));
+        return false;
+    }
+    GameSetup s;
+    s.start = pos;
+    if (const std::string problem = pos.problem(); !problem.empty()) {
+        if (askAnarchy
+            && QMessageBox::question(this, "Paste FEN",
+                                     QStringLiteral("This position is not legal chess:\n%1.\n\n"
+                                                    "Play it in anarchy mode?")
+                                         .arg(QString::fromStdString(problem)))
+                   != QMessageBox::Yes)
+            return false;
+        s.anarchy = true;
+    }
+    // You vs You from there; New game offers it as the start for an engine game.
+    startGame(s, board_->isFlipped() ? Black : White);
+    statusBar()->showMessage("Position set up. Game → New game can start an engine game from it.", 8000);
+    return true;
+}
+
+void MainWindow::autoSave()
+{
+    const Game &g = controller_->game();
+    if (!autoSaveAction_->isChecked() || controller_->isLoadedGame() || g.plyCount() == 0)
+        return;
+    QDir().mkpath(QFileInfo(autoSavePath_).absolutePath());
+    QFile f(autoSavePath_);
+    if (!f.open(QIODevice::Append | QIODevice::Text)) {
+        showMessage("Could not save the game automatically: " + f.errorString());
+        return;
+    }
+    f.write(controller_->pgnText().toUtf8());
+}
+
+void MainWindow::updateTitle()
+{
+    if (controller_->mode() == GameController::Mode::HumanVsHuman && !controller_->isLoadedGame())
+        setWindowTitle("VerXgine");
+    else
+        setWindowTitle(QStringLiteral("%1 vs %2 — VerXgine")
+                           .arg(controller_->playerName(White), controller_->playerName(Black)));
+}
+
+void MainWindow::closeEvent(QCloseEvent *e)
+{
+    const Game &g = controller_->game();
+    if (controller_->isRunning() && g.plyCount() > 0) {
+        const QString text = autoSaveAction_->isChecked()
+                                 ? "A game is running. Quit anyway? It is saved as unfinished."
+                                 : "A game is running and will be lost. Quit anyway?";
+        if (QMessageBox::question(this, "Quit VerXgine", text) != QMessageBox::Yes) {
+            e->ignore();
+            return;
+        }
+    }
+    controller_->stopGame();  // ends engine processes and auto-saves
+    QSettings st;
+    st.setValue("window/geometry", saveGeometry());
+    st.setValue("window/state", saveState());
+    e->accept();
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent *e)
+{
+    for (const QUrl &u : e->mimeData()->urls())
+        if (u.isLocalFile() && u.toLocalFile().endsWith(".pgn", Qt::CaseInsensitive)) {
+            e->acceptProposedAction();
+            return;
+        }
+}
+
+void MainWindow::dropEvent(QDropEvent *e)
+{
+    for (const QUrl &u : e->mimeData()->urls())
+        if (u.isLocalFile() && u.toLocalFile().endsWith(".pgn", Qt::CaseInsensitive)) {
+            loadPgnFile(u.toLocalFile());
+            return;
+        }
+}
+
+void MainWindow::showShortcuts()
+{
+    struct Row { const char *keys, *what; };
+    static const Row rows[] = {
+        {"Ctrl+N", "New game"},            {"Ctrl+.", "Stop game"},
+        {"Ctrl+R", "Resign"},              {"Ctrl+S", "Save PGN"},
+        {"Ctrl+Shift+C", "Copy PGN"},      {"Ctrl+O", "Load PGN (or drop a .pgn file on the window)"},
+        {"Ctrl+Alt+C", "Copy FEN of the shown position"}, {"Ctrl+Alt+V", "Paste FEN"},
+        {"← →", "Previous / next move"},  {"Home End", "Start / last move"},
+        {"Ctrl+F", "Flip board"},          {"Ctrl+D", "Engine debug panel"},
+        {"Ctrl+E", "Manage engines"},      {"F1", "This list"},
+        {"Ctrl+Q", "Quit"},
+    };
+    QString html = "<table cellspacing='0' cellpadding='4'>";
+    for (const Row &r : rows)
+        html += QStringLiteral("<tr><td style='color:%1; font-weight:bold; padding-right:18px'>%2</td><td>%3</td></tr>")
+                    .arg(theme::Cyan.name(), QString(r.keys).toHtmlEscaped(), QString(r.what).toHtmlEscaped());
+    html += "</table><p style='color:#a8a8a8'>Moves: click a piece then a square, or drag it.<br>"
+            "Click a move in the list to see that position.</p>";
+    QMessageBox box(this);
+    box.setWindowTitle("Keyboard shortcuts");
+    box.setTextFormat(Qt::RichText);
+    box.setText(html);
+    box.exec();
 }
 
 void MainWindow::showMessage(const QString &text)
