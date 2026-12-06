@@ -15,7 +15,9 @@ const char *name(Sound s)
     case Sound::Check:   return "check";
     case Sound::Castle:  return "castle";
     case Sound::Promote: return "promote";
-    case Sound::GameEnd: return "game-end";
+    case Sound::GameWin:  return "game-win";
+    case Sound::GameLoss: return "game-loss";
+    case Sound::GameDraw: return "game-draw";
     case Sound::LowTime: return "low-time";
     }
     return "";
@@ -143,7 +145,9 @@ std::vector<int16_t> synthesize(Sound s)
         addKnock(b, {0.22, 1480, 0.040, 0.50, 0.7, 0.0}, noise);
         return finish(b, 0.32);
     }
-    case Sound::GameEnd: {  // three deep woodblock knocks, falling
+    case Sound::GameWin:
+    case Sound::GameLoss:
+    case Sound::GameDraw: {  // three deep woodblock knocks, falling
         Buffer b(0.75);
         addKnock(b, {0, 420, 0.060, 1.0, 0.8, 0.8}, noise);
         addKnock(b, {0.17, 370, 0.060, 0.9, 0.8, 0.8}, noise);

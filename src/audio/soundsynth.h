@@ -11,11 +11,13 @@
 
 namespace sound {
 
-enum class Sound { Move, Capture, Check, Castle, Promote, GameEnd, LowTime };
-constexpr Sound AllSounds[] = {Sound::Move,    Sound::Capture, Sound::Check,  Sound::Castle,
-                               Sound::Promote, Sound::GameEnd, Sound::LowTime};
+// The game end has three sounds, seen from the player's side: won, lost, drawn.
+enum class Sound { Move, Capture, Check, Castle, Promote, GameWin, GameLoss, GameDraw, LowTime };
+constexpr Sound AllSounds[] = {Sound::Move,    Sound::Capture, Sound::Check,    Sound::Castle,  Sound::Promote,
+                               Sound::GameWin, Sound::GameLoss, Sound::GameDraw, Sound::LowTime};
 
-// File name stem: "move", "capture", "check", "castle", "promote", "game-end", "low-time".
+// File name stem: "move", "capture", "check", "castle", "promote", "game-win",
+// "game-loss", "game-draw", "low-time".
 const char *name(Sound s);
 
 constexpr int SampleRate = 44100;

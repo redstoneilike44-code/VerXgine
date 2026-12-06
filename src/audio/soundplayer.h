@@ -30,6 +30,10 @@ public:
     // The sound for the move that led to `ply` (1 = first move): check, promotion,
     // castling, capture or move. The game end has its own sound, played on its own.
     static sound::Sound soundFor(const chess::Game &game, int ply);
+    // The game-end sound from the point of view of `viewer` (the human in You vs
+    // Engine); `viewer` empty = no side (two engines, or two humans): a decisive
+    // result is then a win.
+    static sound::Sound endSoundFor(chess::Result result, std::optional<chess::Color> viewer);
 
     // ~/.config/verxgine/sounds: own files here replace the built-in sounds.
     static QString userDirectory();

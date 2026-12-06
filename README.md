@@ -79,17 +79,18 @@ VerXhess's `ShowTree` option (other engines don't have it and send no tree).
 
 ## Sounds
 
-- **Move and capture:** PyChess's recordings (GPL-3.0-or-later, the same ones
-  KDE Knights uses). Origin, checksums and license are in
-  [`resources/sounds/LICENSE.md`](resources/sounds/LICENSE.md).
-- **Check, castling, promotion, game end and low time** (a soft tick-tock when
-  your clock goes under 10 s): made by code at startup
-  (`src/audio/soundsynth.cpp`), as a fallback until there are good free recordings.
+- **All sounds are PyChess's recordings** (GPL-3.0-or-later; KDE Knights uses
+  the same move and capture files): move, capture, check, castling, and a game
+  end that is a win, loss or draw seen from your side. Promotion and low time
+  (when your clock goes under 10 s) use the move click. Origin, checksums and
+  license: [`resources/sounds/LICENSE.md`](resources/sounds/LICENSE.md).
+- Only if a recording is missing, VerXgine plays a fallback made by code
+  (`src/audio/soundsynth.cpp`).
 - Stepping forward through a game (→) plays each move's sound too.
 
 View → Sound: **Sounds** on/off (Ctrl+M), **Volume** slider (letting go plays a
 sample), and **Own sounds**: put files named `move`, `capture`, `check`,
-`castle`, `promote`, `game-end` or `low-time` (`.wav`, `.ogg`, `.mp3`, `.flac`,
+`castle`, `promote`, `game-win`, `game-loss`, `game-draw` or `low-time` (`.wav`, `.ogg`, `.mp3`, `.flac`,
 `.opus`) in `~/.config/verxgine/sounds/` to replace the built-in ones. "Copy
 built-in sounds there" writes the built-in ones into a `built-in/` subfolder as
 a starting point; `./build/verxgine --export-sounds DIR` does the same.

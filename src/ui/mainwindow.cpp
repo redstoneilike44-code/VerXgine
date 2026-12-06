@@ -210,8 +210,13 @@ MainWindow::MainWindow(const QString &engineStorePath, QWidget *parent)
     restoreState(st.value("window/state").toByteArray());
     connect(controller_, &GameController::gameOver, this, &MainWindow::autoSave);
     connect(controller_, &GameController::gameOver, this, [this] {
-        if (controller_->game().termination() != Termination::Adjourned)  // "Stop game" is not an ending
-            sound_->play(sound::Sound::GameEnd);
+        if (controller_->game().termination() == Termination::Adjourned)
+            return;  // "Stop game" is not an ending
+        // Won, lost or drawn from your side; only You vs Engine has a side to take.
+        std::optional<Color> viewer;
+        if (controller_->mode() == GameController::Mode::HumanVsEngine)
+            viewer = controller_->setup().isHuman(White) ? White : Black;
+        sound_->play(SoundPlayer::endSoundFor(controller_->game().result(), viewer));
     });
     // The panel being open is what turns ShowTree on (restoreState may have opened it).
     connect(treeDock_, &QDockWidget::visibilityChanged, this, [this] {

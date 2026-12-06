@@ -51,7 +51,9 @@ qt_add_resources(verxgine_ui "assets"
         resources/pieces/bK.svg resources/pieces/bQ.svg resources/pieces/bR.svg
         resources/pieces/bB.svg resources/pieces/bN.svg resources/pieces/bP.svg
         resources/ui/arrow-down.svg resources/ui/arrow-up.svg
-        resources/sounds/move.wav resources/sounds/capture.wav
+        resources/sounds/move.wav resources/sounds/capture.wav resources/sounds/check.wav
+        resources/sounds/castle.wav resources/sounds/game-win.wav resources/sounds/game-loss.wav
+        resources/sounds/game-draw.wav
 )
 target_link_libraries(verxgine_ui PUBLIC verxgine_chess Qt6::Widgets Qt6::Svg Qt6::Multimedia)
 target_compile_options(verxgine_ui PRIVATE -Wall -Wextra)

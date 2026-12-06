@@ -858,7 +858,7 @@ private slots:
         const int before = sp->playCount();
         QVERIFY(c->playHumanMove(Move::fromUci("d8h4")));  // mate: one game-end sound, no check sound
         QCOMPARE(sp->playCount(), before + 1);
-        QVERIFY(sp->lastPlayed() == Sound::GameEnd);
+        QVERIFY(sp->lastPlayed() == Sound::GameWin);  // You vs You: someone won
 
         // Browsing forward plays the move's sound; jumping does not.
         c->setViewPly(3);
@@ -917,14 +917,16 @@ private slots:
     {
         using sound::Sound;
         SoundPlayer sp(true);
-        // Move and capture are PyChess's recordings; the rest are made by code.
-        QVERIFY(sp.isBundled(Sound::Move) && sp.isBundled(Sound::Capture));
+        // Every sound is a PyChess recording now; promotion and low time reuse the move click.
+        for (Sound s : sound::AllSounds) {
+            QVERIFY2(sp.isBundled(s), sound::name(s));
+            QCOMPARE(sp.origin(s), QString("PyChess (GPL-3.0-or-later)"));
+        }
+        QCOMPARE(sp.fileFor(Sound::Promote), QString(":/resources/sounds/move.wav"));
+        QCOMPARE(sp.fileFor(Sound::LowTime), QString(":/resources/sounds/move.wav"));
+        QCOMPARE(sp.fileFor(Sound::GameLoss), QString(":/resources/sounds/game-loss.wav"));
         QCOMPARE(sp.fileFor(Sound::Move), QString(":/resources/sounds/move.wav"));
         QCOMPARE(sp.origin(Sound::Capture), QString("PyChess (GPL-3.0-or-later)"));
-        for (Sound s : {Sound::Check, Sound::Castle, Sound::Promote, Sound::GameEnd, Sound::LowTime}) {
-            QVERIFY(!sp.isBundled(s));
-            QCOMPARE(sp.origin(s), QString("made by code"));
-        }
         // Exactly the files named in resources/sounds/LICENSE.md.
         auto sha = [](const QString &path) {
             QFile f(path);
@@ -933,6 +935,20 @@ private slots:
         };
         QCOMPARE(sha(":/resources/sounds/move.wav"), QByteArray("6cced7464f9f1d6882df733971957c8f0a3d9b0fba01ee74b4ba9bc3e8d35272"));
         QCOMPARE(sha(":/resources/sounds/capture.wav"), QByteArray("350c3b66eb03f5d8039e3944a7a945a5ac9c8a37d58df71cfb6c7cbddc8fcaa4"));
+        const std::pair<const char *, const char *> more[] = {
+            {"check", "ee38593c1fb2090f66bd80936fb01be2a97659a0b27d58ed2538cfb9c0e4b4c5"},
+            {"castle", "af72c88f87141a4a82e876bfb9c3a60628b8f528c7f85bd3638bf948e0964bcc"},
+            {"game-win", "2bcbc9cd9573eb985294c27fb1faa3c28b9b509365458dc8aa8cc6b6812394af"},
+            {"game-loss", "e3e9c1bf6e80e1c6517d230cdad29563dcf50453bac0736a259e0686a1253878"},
+            {"game-draw", "7be1c72a64cfc1ff26d96a08044d69291f6797ad1ea649c700038901c9db5062"},
+        };
+        for (const auto &[name, hash] : more)
+            QCOMPARE(sha(QStringLiteral(":/resources/sounds/%1.wav").arg(name)), QByteArray(hash));
+        // Game end from your side: You vs Engine has a side, other modes do not.
+        QVERIFY(SoundPlayer::endSoundFor(Result::BlackWins, White) == Sound::GameLoss);
+        QVERIFY(SoundPlayer::endSoundFor(Result::BlackWins, Black) == Sound::GameWin);
+        QVERIFY(SoundPlayer::endSoundFor(Result::Draw, White) == Sound::GameDraw);
+        QVERIFY(SoundPlayer::endSoundFor(Result::WhiteWins, std::nullopt) == Sound::GameWin);
         // The export copies them as they are.
         QTemporaryDir tmp;
         QVERIFY(SoundPlayer::exportBuiltIn(tmp.path()));
@@ -956,7 +972,7 @@ private slots:
 
         QString error;
         QVERIFY(SoundPlayer::exportBuiltIn(SoundPlayer::userDirectory() + "/built-in", &error));
-        QCOMPARE(QDir(SoundPlayer::userDirectory() + "/built-in").entryList({"*.wav"}).size(), 7);
+        QCOMPARE(QDir(SoundPlayer::userDirectory() + "/built-in").entryList({"*.wav"}).size(), 9);
         sp.reload();
         QVERIFY(!sp.isCustom(Sound::Capture));  // the subfolder is only a copy to start from
 

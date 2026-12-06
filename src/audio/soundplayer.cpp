@@ -29,7 +29,9 @@ QString cacheDirectory()
 // Recordings shipped in the resources (see resources/sounds/LICENSE.md).
 QString bundled(Sound s)
 {
-    const QString path = QStringLiteral(":/resources/sounds/%1.wav").arg(sound::name(s));
+    // Promotion and low time have no recording of their own: they use the move click.
+    const Sound file = s == Sound::Promote || s == Sound::LowTime ? Sound::Move : s;
+    const QString path = QStringLiteral(":/resources/sounds/%1.wav").arg(sound::name(file));
     return QFileInfo::exists(path) ? path : QString();
 }
 
@@ -177,6 +179,16 @@ void SoundPlayer::play(Sound s)
         p->setPosition(0);
         p->play();
     }
+}
+
+Sound SoundPlayer::endSoundFor(Result result, std::optional<Color> viewer)
+{
+    if (result == Result::Draw)
+        return Sound::GameDraw;
+    if (!viewer)
+        return Sound::GameWin;
+    const bool won = (result == Result::WhiteWins) == (*viewer == White);
+    return won ? Sound::GameWin : Sound::GameLoss;
 }
 
 Sound SoundPlayer::soundFor(const Game &game, int ply)
