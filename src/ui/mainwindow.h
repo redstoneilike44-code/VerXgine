@@ -32,6 +32,8 @@ public:
     // Starts a game the way the New game dialog does (also sets up the panels).
     void startGame(const GameSetup &setup, chess::Color viewer);
     void setFlipped(bool flipped);  // board, eval bar and clock order together
+    // Writes the current game as PGN (what Game -> Save PGN does after its file dialog).
+    bool saveGameTo(const QString &path, QString *error) const;
 
 private:
     void createMenus();
@@ -39,6 +41,7 @@ private:
     QWidget *createNavigationBar();
     void showAbout();
     void showNewGameDialog();
+    void savePgn();
     std::optional<Evaluation> evaluationAt(int ply) const;
 
     void onMovesChanged();

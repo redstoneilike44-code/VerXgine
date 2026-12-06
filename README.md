@@ -50,6 +50,13 @@ While a game runs you see:
   engine (cyan), `<` received, stderr in orange, problems in red. `W`/`B` tells two
   copies of the same engine apart; "Hide info lines" leaves just the protocol.
 
+## Saving games
+
+Game → Save PGN (Ctrl+S) writes the current game, running or finished, to a
+`.pgn` file; Game → Copy PGN (Ctrl+Shift+C) puts it on the clipboard. Engine
+moves carry a comment `{eval/depth time}` (eval from White's side), e.g.
+`{+0.56/13 0.59s}`. Humans are named "Human" in the tags.
+
 ## Controls
 
 - Click a piece, then a target square, or drag it. Cyan dots show the legal moves.

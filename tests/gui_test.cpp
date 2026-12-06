@@ -10,7 +10,9 @@
 #include "ui/theme.h"
 
 #include <QApplication>
+#include <QClipboard>
 #include <QComboBox>
+#include <QFile>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QRadioButton>
@@ -342,6 +344,33 @@ private slots:
         QVERIFY(c);
         QCOMPARE(c->game().plyCount(), 13);
         QVERIFY(c->game().position().inCheck());
+
+        // Game -> Copy PGN puts the game on the clipboard.
+        QAction *copy = nullptr;
+        for (QAction *a : w.findChildren<QAction *>())
+            if (a->text() == "Cop&y PGN")
+                copy = a;
+        QVERIFY(copy);
+        copy->trigger();
+        const QString clip = QApplication::clipboard()->text();
+        QVERIFY2(clip.contains("6. Nxf7 Kxf7 7. Qf3+ *"), qPrintable(clip));
+    }
+
+    void savePgnFile()
+    {
+        QTemporaryDir tmp;
+        MainWindow w(tmp.filePath("engines.json"));
+        for (const char *m : {"e2e4", "e7e5"})
+            QVERIFY(w.controller()->playHumanMove(Move::fromUci(m)));
+        // The file dialog is interactive, so the test calls the writer behind it.
+        QString error;
+        const QString path = tmp.filePath("game.pgn");
+        QVERIFY(w.saveGameTo(path, &error));
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QString text = QString::fromUtf8(f.readAll());
+        QVERIFY(text.contains("[Event \"VerXgine game\"]"));
+        QVERIFY(text.contains("1. e4 e5 *"));
     }
 };
 

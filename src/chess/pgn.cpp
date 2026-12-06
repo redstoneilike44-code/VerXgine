@@ -89,6 +89,13 @@ std::string writePgn(const PgnGame &pgn)
             emit(std::to_string(moveNo) + "...");
         const PlayedMove &pm = g.moves()[i];
         emit(pm.san);
+        if (i < int(pgn.comments.size()) && !pgn.comments[i].empty()) {
+            std::string c = pgn.comments[i];
+            for (char &ch : c)
+                if (ch == '}')
+                    ch = ')';  // a "}" would end the comment early
+            emit("{" + c + "}");
+        }
         // Anarchy moves cannot be replayed by other programs; leave a note and the position.
         if (!pm.legal)
             emit("{illegal move " + pm.move.uci() + ", position after: " + g.positionAt(i + 1).fen() + "}");

@@ -201,6 +201,17 @@ void pgnTests()
         check(games[0].tag("White") == "VerXhess", "tags survive");
     }
 
+    // Comments are written after their move and skipped when reading back.
+    PgnGame commented;
+    commented.game = playLine(Position::StartFen, {"e4", "e5", "Nf3"});
+    commented.comments = {"+0.30/12 0.5s", "", "+0.25/14 1.0s"};
+    std::string ctext = writePgn(commented);
+    check(ctext.find("1. e4 {+0.30/12 0.5s} e5 2. Nf3 {+0.25/14 1.0s} *") != std::string::npos,
+          "move comments in movetext");
+    games.clear();
+    check(readPgn(ctext, games) && games.size() == 1 && games[0].game.plyCount() == 3,
+          "commented PGN reads back");
+
     const char *messy =
         "[Event \"Test\"]\n[SetUp \"1\"]\n[FEN \"4k3/8/8/8/8/8/8/R3K3 b - - 0 1\"]\n\n"
         "1... Kd7 {a comment} 2. Ra7+ (2. Kd2 Ke6 (2... Kc6)) Kc6 $1 3. Ke2! ; line comment\n"

@@ -1,0 +1,10 @@
+[Event "VerXgine engine game"]
+[Site "VerXgine"]
+[Date "2026.12.06"]
+[Round "1"]
+[White "VerXhess"]
+[Black "Stockfish"]
+[Result "0-1"]
+[TimeControl "60+2"]
+
+1. Nf3 d5 2. e3 Nf6 3. d4 e6 4. Bd3 b6 5. c4 Bb7 6. cxd5 exd5 7. O-O Bd6 8. Nc3 O-O 9. a3 a6 10. Ne2 Qe7 11. Ng3 g6 12. b3 Nbd7 13. Bb2 Ne4 14. Rc1 Rac8 15. a4 a5 16. Qe2 h5 17. Bb5 c6 18. Ba6 Bxa6 19. Qxa6 Ng5 20. Nxg5 Qxg5 21. Ne2 Rfe8 22. h3 Qf5 23. Ng3 Qe6 24. Ne2 g5 25. Qd3 Nf6 26. Rfe1 g4 27. h4 g3 28. Nxg3 Bxg3 29. fxg3 Ne4 30. Rc2 Nxg3 31. Rf2 Qe4 32. Qxe4 Rxe4 33. Rf3 Rg4 34. Kh2 Ne4 35. g3 b5 36. Re2 b4 37. Rf4 Re8 38. Rc2 Re6 39. Rf3 Kg7 40. Bc1 Reg6 41. Rg2 Rf6 42. Rf4 Kg6 43. Kh3 Rfxf4 44. exf4 Kf5 45. Rg1 Rg8 46. Be3 f6 47. Rg2 Nc3 48. Bf2 Ke4 49. Be1 f5 50. Rd2 Ke3 51. Rf2 Kxd4 52. Rf3 Ne4 53. Kg2 c5 54. Bf2+ Nxf2 55. Rxf2 Kc3 56. Rf3+ Kb2 57. Re3 d4 58. Re5 Rd8 59. Re2+ Kxb3 60. Rd2 c4 61. Kf2 c3 62. Ke2 cxd2 63. Kxd2 d3 64. g4 hxg4 65. h5 g3 66. h6 g2 67. h7 g1=Q 68. h8=Q Qf2+ 69. Kd1 Rxh8 70. Kc1 Rh1# 0-1

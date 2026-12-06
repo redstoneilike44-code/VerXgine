@@ -1,6 +1,9 @@
 #include "game/gamecontroller.h"
 
+#include <QRegularExpression>
 #include <QTimer>
+
+#include <cmath>
 
 using namespace chess;
 
@@ -75,7 +78,9 @@ void GameController::newGame(const GameSetup &setup)
     setup_ = setup;
     game_.reset(setup.start);
     moveInfo_.clear();
+    moveTimes_.clear();
     searchInfo_.reset();
+    startTime_ = QDateTime::currentDateTime();
     viewPly_ = 0;
     remaining_ = {setup.timeControl.baseMs, setup.timeControl.baseMs};
     running_ = !game_.isOver();
@@ -167,6 +172,7 @@ void GameController::startTurn()
 {
     if (!running_)
         return;
+    moveTimer_.start();
     if (setup_.timeControl.hasClock()) {
         turnTimer_.start();
         clockRunning_ = true;
@@ -266,6 +272,7 @@ void GameController::commitMove(const Move &m)
     const bool byEngine = !setup_.isHuman(game_.position().sideToMove());
     game_.play(m);
     moveInfo_.push_back(byEngine ? searchInfo_ : std::nullopt);
+    moveTimes_.push_back(moveTimer_.isValid() ? moveTimer_.elapsed() : -1);
     searchInfo_.reset();
     viewPly_ = game_.plyCount();
     emit movesChanged();
@@ -314,6 +321,68 @@ void GameController::finish(Result result, Termination why)
     destroyEngines();
     emit viewChanged();
     emit gameOver();
+}
+
+PgnGame GameController::toPgn() const
+{
+    PgnGame pgn;
+    pgn.game = game_;
+    // No host or user names: a PGN gets shared, and "Human" says enough.
+    auto name = [&](Color c) { return setup_.isHuman(c) ? std::string("Human") : setup_.engines[c]->name.toStdString(); };
+    pgn.setTag("Event", "VerXgine game");
+    pgn.setTag("Site", "VerXgine");
+    pgn.setTag("Date", startTime_.date().toString("yyyy.MM.dd").toStdString());
+    pgn.setTag("Round", "-");
+    pgn.setTag("White", name(White));
+    pgn.setTag("Black", name(Black));
+    const TimeControl &tc = setup_.timeControl;
+    // PGN's TimeControl tag: "60+2" (seconds + increment); "-" when there is none.
+    // A fixed time per move has no standard form, so it goes in its own tag.
+    if (tc.type == TimeControl::Type::Clock) {
+        auto secs = [](qint64 ms) { return QString::number(ms / 1000.0, 'g', 10); };
+        pgn.setTag("TimeControl", (secs(tc.baseMs) + "+" + secs(tc.incrementMs)).toStdString());
+    } else {
+        pgn.setTag("TimeControl", "-");
+        if (tc.type == TimeControl::Type::MoveTime)
+            pgn.setTag("MoveTime", tc.toString().toStdString());
+    }
+    pgn.setTag("PlyCount", std::to_string(game_.plyCount()));
+
+    for (int ply = 1; ply <= game_.plyCount(); ++ply) {
+        std::string comment;
+        if (auto info = moveInfo(ply); info && info->hasScore) {
+            Color mover = game_.positionAt(ply - 1).sideToMove();
+            int v = mover == White ? info->score : -info->score;
+            if (info->mate)
+                comment = (v >= 0 ? "+M" : "-M") + std::to_string(std::abs(v));
+            else
+                comment = QString::asprintf("%+.2f", v / 100.0).toStdString();
+            comment += "/" + std::to_string(info->depth);
+        }
+        qint64 ms = ply <= int(moveTimes_.size()) ? moveTimes_[ply - 1] : -1;
+        if (ms >= 0 && !setup_.isHuman(game_.positionAt(ply - 1).sideToMove())) {
+            if (!comment.empty())
+                comment += ' ';
+            comment += QString::number(ms / 1000.0, 'f', ms < 10000 ? 2 : 1).toStdString() + "s";
+        }
+        pgn.comments.push_back(comment);
+    }
+    return pgn;
+}
+
+QString GameController::pgnText() const
+{
+    return QString::fromStdString(writePgn(toPgn()));
+}
+
+QString GameController::suggestedFileName() const
+{
+    auto part = [&](Color c) {
+        QString n = setup_.isHuman(c) ? QStringLiteral("Human") : setup_.engines[c]->name;
+        return n.replace(QRegularExpression("[^A-Za-z0-9._-]+"), "_");
+    };
+    return QStringLiteral("%1_vs_%2_%3.pgn")
+        .arg(part(White), part(Black), startTime_.toString("yyyy-MM-dd_HHmm"));
 }
 
 std::optional<SearchInfo> GameController::moveInfo(int ply) const

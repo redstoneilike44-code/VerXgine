@@ -9,6 +9,13 @@
 #include "ui/theme.h"
 
 #include <QApplication>
+#include <QClipboard>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QSaveFile>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDockWidget>
@@ -242,7 +249,11 @@ void MainWindow::createMenus()
     game->addAction("S&top game", QKeySequence(Qt::CTRL | Qt::Key_Period), controller_,
                     &GameController::stopGame);
     game->addSeparator();
-    game->addAction("&Save PGN...", QKeySequence::Save)->setEnabled(false);
+    game->addAction("&Save PGN...", QKeySequence::Save, this, &MainWindow::savePgn);
+    game->addAction("Cop&y PGN", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C), this, [this] {
+        QApplication::clipboard()->setText(controller_->pgnText());
+        statusBar()->showMessage("PGN copied to the clipboard.", 5000);
+    });
     game->addAction("&Load PGN...", QKeySequence::Open)->setEnabled(false);
     game->addSeparator();
     game->addAction("&Copy FEN")->setEnabled(false);
@@ -365,6 +376,43 @@ void MainWindow::onEngineInfo(int side, const SearchInfo &info)
     engineOutput_[side]->addInfo(info, game.position(), game.plyCount());
     if (controller_->isAtLatestPly() && info.hasScore && !info.pv.isEmpty())
         evalBar_->setEvaluation(Evaluation::fromInfo(info, Color(side)));
+}
+
+void MainWindow::savePgn()
+{
+    // Start in the folder used last time; the first time, in Documents.
+    QSettings st;
+    QString dir = st.value("pgn/lastDir", QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)).toString();
+    if (!QDir(dir).exists())
+        dir = QDir::homePath();
+    QString path = QFileDialog::getSaveFileName(this, "Save PGN", dir + "/" + controller_->suggestedFileName(),
+                                                "PGN files (*.pgn);;All files (*)");
+    if (path.isEmpty())
+        return;
+    if (!path.endsWith(".pgn", Qt::CaseInsensitive) && !QFileInfo(path).fileName().contains('.'))
+        path += ".pgn";
+    QString error;
+    if (!saveGameTo(path, &error)) {
+        showMessage("Could not save the PGN: " + error);
+        return;
+    }
+    st.setValue("pgn/lastDir", QFileInfo(path).absolutePath());
+    statusBar()->showMessage("Saved " + path, 8000);
+}
+
+bool MainWindow::saveGameTo(const QString &path, QString *error) const
+{
+    QSaveFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        *error = f.errorString();
+        return false;
+    }
+    f.write(controller_->pgnText().toUtf8());
+    if (!f.commit()) {
+        *error = f.errorString();
+        return false;
+    }
+    return true;
 }
 
 void MainWindow::showMessage(const QString &text)

@@ -2,6 +2,7 @@
 // against VerXhess / Stockfish (skipped if not installed) and fake engines
 // (small shell scripts written by the test) that misbehave on purpose.
 #include "game/gamecontroller.h"
+#include "chess/pgn.h"
 #include "game/timecontrol.h"
 #include "uci/engineconfig.h"
 #include "uci/uciengine.h"
@@ -10,6 +11,7 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -351,6 +353,42 @@ private slots:
             threads |= args.at(2).toBool() && args.at(3).toString() == "setoption name Threads value 4";
         QVERIFY(threads);
         c.stopGame();
+
+        // The PGN has the players, time control, and "eval/depth time" comments,
+        // and our own reader replays it to the same position.
+        PgnGame pgn = c.toPgn();
+        QCOMPARE(QString::fromStdString(pgn.tag("White")), QString("VerXhess"));
+        QCOMPARE(QString::fromStdString(pgn.tag("Black")), QString("Stockfish"));
+        QCOMPARE(QString::fromStdString(pgn.tag("TimeControl")), QString("20+0.05"));
+        const QString text = c.pgnText();
+        if (qEnvironmentVariableIsSet("VERXGINE_PRINT_PGN"))
+            qInfo().noquote() << "\n" + text;
+        QVERIFY(text.contains("[Result \"*\"]"));
+        QVERIFY(text.contains("[Termination \"adjourned\"]"));
+        QVERIFY(QRegularExpression(R"(\{[+-]\d+\.\d\d/\d+ \d+\.\d+s\})").match(text).hasMatch());
+        std::vector<PgnGame> back;
+        std::string error;
+        QVERIFY2(readPgn(text.toStdString(), back, &error), error.c_str());
+        QCOMPARE(back.size(), size_t(1));
+        QCOMPARE(back[0].game.plyCount(), c.game().plyCount());
+        QCOMPARE(back[0].game.position().fen(), c.game().position().fen());
+        QVERIFY(c.suggestedFileName().startsWith("VerXhess_vs_Stockfish_"));
+        QVERIFY(c.suggestedFileName().endsWith(".pgn"));
+    }
+
+    void humanGamePgn()
+    {
+        GameController c;
+        c.newGame();
+        for (const char *m : {"f2f3", "e7e5", "g2g4", "d8h4"})
+            QVERIFY(c.playHumanMove(Move::fromUci(m)));
+        const QString text = c.pgnText();
+        QVERIFY(text.contains("[White \"Human\"]"));
+        QVERIFY(text.contains("[Result \"0-1\"]"));
+        QVERIFY(text.contains("[Termination \"checkmate\"]"));
+        QVERIFY(text.contains("[TimeControl \"-\"]"));
+        QVERIFY(text.contains("1. f3 e5 2. g4 Qh4# 0-1"));  // no comments on human moves
+        QVERIFY(!text.contains('{'));
     }
 
     void stopGameAndNewGameDuringSearch()

@@ -3,10 +3,12 @@
 #pragma once
 
 #include "chess/game.h"
+#include "chess/pgn.h"
 #include "game/timecontrol.h"
 #include "uci/engineconfig.h"
 #include "uci/uciengine.h"
 
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QObject>
 #include <QString>
@@ -66,6 +68,13 @@ public:
     // The engine's latest info for the search in progress.
     std::optional<SearchInfo> currentInfo() const;
 
+    // The game as PGN: players, date, time control, result, and for engine moves a
+    // comment "eval/depth time" (eval from White's view, as everywhere in VerXgine).
+    chess::PgnGame toPgn() const;
+    QString pgnText() const;
+    // "VerXhess_vs_Stockfish_2026-12-06_1405.pgn"
+    QString suggestedFileName() const;
+
     // "White to move", "1-0 · White wins by checkmate", ...
     QString statusText() const;
 
@@ -104,6 +113,9 @@ private:
 
     std::vector<std::optional<SearchInfo>> moveInfo_;  // parallel to game_.moves()
     std::optional<SearchInfo> searchInfo_;              // the running search's latest scored line
+    std::vector<qint64> moveTimes_;  // thinking time per move in ms, parallel to game_.moves()
+    QElapsedTimer moveTimer_;         // runs during every turn, with or without a clock
+    QDateTime startTime_;
     std::array<qint64, 2> remaining_{};
     QElapsedTimer turnTimer_;
     bool clockRunning_ = false;
